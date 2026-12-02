@@ -1,0 +1,4 @@
+{
+  "name": "LinkPulse",
+  "description": "Plataforma web SaaS open-source para monitoreo de enlaces rotos, vigencia de certificados SSL/TLS, cabeceras HTTP de seguridad y observabilidad en tiempo real con arquitectura Docker Producer-Worker."
+}

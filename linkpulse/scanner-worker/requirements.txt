@@ -1,0 +1,6 @@
+arq==0.26.1
+asyncpg==0.30.0
+redis==5.2.1
+httpx==0.28.1
+beautifulsoup4==4.12.3
+prometheus-client==0.21.1

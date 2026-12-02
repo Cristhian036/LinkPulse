@@ -1,0 +1,496 @@
+import asyncio
+import datetime
+import hashlib
+import ipaddress
+import json
+import logging
+import os
+import socket
+import ssl
+import time
+from typing import Any, Optional
+from urllib.parse import urljoin, urlparse
+
+import asyncpg
+import httpx
+import redis.asyncio as aioredis
+from arq.connections import RedisSettings
+from bs4 import BeautifulSoup
+from prometheus_client import Counter, Gauge, Histogram, start_http_server
+
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO"),
+    format="%(asctime)s [%(levelname)s] [scanner-worker:%(process)d] %(message)s",
+)
+logger = logging.getLogger("linkpulse.worker")
+
+DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://linkpulse:linkpulse_secret@postgres:5432/linkpulse")
+REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
+CACHE_TTL_SECONDS = int(os.getenv("CACHE_TTL_SECONDS", "300"))
+MAX_LINKS_PER_SCAN = int(os.getenv("MAX_LINKS_PER_SCAN", "50"))
+CONCURRENCY_LIMIT = int(os.getenv("CONCURRENCY_LIMIT", "10"))
+LINK_TIMEOUT_SECONDS = float(os.getenv("LINK_TIMEOUT_SECONDS", "5.0"))
+METRICS_PORT = int(os.getenv("METRICS_PORT", "8001"))
+WORKER_ID = socket.gethostname()
+
+ALLOWED_INTERNAL_HOSTS = {"demo-site"}
+BLOCKED_HOSTNAMES = {"localhost", "localhost.localdomain", "metadata.google.internal"}
+SECURITY_HEADER_NAMES = [
+    "Strict-Transport-Security",
+    "X-Frame-Options",
+    "X-Content-Type-Options",
+]
+
+# Métricas Prometheus de Producto y Rendimiento
+SCANS_TOTAL = Counter(
+    "linkpulse_scans_total",
+    "Total de escaneos ejecutados por los workers",
+    ["status"],
+)
+BROKEN_LINKS_FOUND_TOTAL = Counter(
+    "linkpulse_broken_links_found_total",
+    "Total acumulado de enlaces rotos detectados",
+)
+BROKEN_LINKS_RATIO_PERCENT = Gauge(
+    "linkpulse_broken_links_ratio_percent",
+    "Porcentaje de enlaces rotos del último escaneo por objetivo",
+    ["target"],
+)
+WEB_HEALTH_SCORE = Gauge(
+    "linkpulse_web_health_score",
+    "Índice de salud web (0-100) del último escaneo por objetivo",
+    ["target"],
+)
+SSL_DAYS_REMAINING = Gauge(
+    "linkpulse_ssl_days_remaining",
+    "Días restantes de vigencia del certificado SSL/TLS",
+    ["target"],
+)
+SCAN_DURATION_SECONDS = Histogram(
+    "linkpulse_scan_duration_seconds",
+    "Duración total de cada escaneo en segundos",
+    buckets=(0.1, 0.25, 0.5, 1.0, 2.0, 3.5, 5.0, 10.0, 20.0),
+)
+
+
+def is_safe_link_url(url: str) -> bool:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    hostname = parsed.hostname.lower().rstrip(".")
+    if hostname in ALLOWED_INTERNAL_HOSTS:
+        return True
+    if hostname in BLOCKED_HOSTNAMES or hostname.endswith(".local") or hostname.endswith(".internal"):
+        return False
+    try:
+        ip_obj = ipaddress.ip_address(hostname)
+        return not (ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_reserved)
+    except ValueError:
+        try:
+            infos = socket.getaddrinfo(hostname, parsed.port or (443 if parsed.scheme == "https" else 80), proto=socket.IPPROTO_TCP)
+            for info in infos:
+                ip_obj = ipaddress.ip_address(info[4][0])
+                if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved:
+                    return False
+            return True
+        except socket.gaierror:
+            return False
+
+
+def build_cache_key(normalized_url: str) -> str:
+    digest = hashlib.sha256(normalized_url.encode("utf-8")).hexdigest()
+    return f"linkpulse:cache:{digest}"
+
+
+def inspect_ssl_certificate_sync(target_url: str) -> dict[str, Any]:
+    parsed = urlparse(target_url)
+    hostname = parsed.hostname or ""
+    if parsed.scheme != "https":
+        return {
+            "hostname": hostname,
+            "is_https": False,
+            "is_valid": False,
+            "issuer": None,
+            "subject": None,
+            "not_after": None,
+            "days_remaining": None,
+            "error_message": "El sitio usa HTTP plano (sin TLS en puerto 443).",
+        }
+
+    port = parsed.port or 443
+    context = ssl.create_default_context()
+    try:
+        with socket.create_connection((hostname, port), timeout=5.0) as sock:
+            with context.wrap_socket(sock, server_hostname=hostname) as tls_sock:
+                cert = tls_sock.getpeercert()
+                not_after_raw = cert.get("notAfter")
+                not_after_dt: Optional[datetime.datetime] = None
+                days_remaining: Optional[int] = None
+
+                if not_after_raw:
+                    ts = ssl.cert_time_to_seconds(not_after_raw)
+                    not_after_dt = datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc)
+                    delta = not_after_dt - datetime.datetime.now(tz=datetime.timezone.utc)
+                    days_remaining = max(0, delta.days) if delta.total_seconds() >= 0 else delta.days
+
+                issuer_parts = dict(x[0] for x in cert.get("issuer", ()))
+                subject_parts = dict(x[0] for x in cert.get("subject", ()))
+                issuer_name = issuer_parts.get("organizationName") or issuer_parts.get("commonName") or "Autoridad desconocida"
+                subject_name = subject_parts.get("commonName") or hostname
+
+                is_valid = days_remaining is not None and days_remaining >= 0
+                return {
+                    "hostname": hostname,
+                    "is_https": True,
+                    "is_valid": is_valid,
+                    "issuer": issuer_name,
+                    "subject": subject_name,
+                    "not_after": not_after_dt,
+                    "days_remaining": days_remaining,
+                    "error_message": None if is_valid else "Certificado SSL/TLS expirado.",
+                }
+    except ssl.SSLCertVerificationError as exc:
+        return {
+            "hostname": hostname,
+            "is_https": True,
+            "is_valid": False,
+            "issuer": None,
+            "subject": hostname,
+            "not_after": None,
+            "days_remaining": 0,
+            "error_message": f"Certificado inválido o autofirmado: {exc.verify_message}",
+        }
+    except Exception as exc:
+        return {
+            "hostname": hostname,
+            "is_https": True,
+            "is_valid": False,
+            "issuer": None,
+            "subject": hostname,
+            "not_after": None,
+            "days_remaining": None,
+            "error_message": f"No se pudo completar handshake TLS en puerto {port}: {exc}",
+        }
+
+
+def extract_links(html: str, base_url: str, max_links: int) -> list[dict[str, str]]:
+    soup = BeautifulSoup(html, "html.parser")
+    seen: set[str] = set()
+    extracted: list[dict[str, str]] = []
+
+    candidates: list[tuple[str, str]] = []
+    for tag in soup.find_all("a", href=True):
+        candidates.append((tag["href"].strip(), "a"))
+    for tag in soup.find_all("img", src=True):
+        candidates.append((tag["src"].strip(), "img"))
+
+    for raw_ref, tag_type in candidates:
+        if not raw_ref or raw_ref.startswith(("#", "mailto:", "tel:", "javascript:", "data:")):
+            continue
+        absolute = urljoin(base_url, raw_ref).split("#")[0]
+        parsed = urlparse(absolute)
+        if parsed.scheme not in ("http", "https"):
+            continue
+        if absolute in seen:
+            continue
+        seen.add(absolute)
+        extracted.append({"url": absolute, "tag_type": tag_type})
+        if len(extracted) >= max_links:
+            break
+
+    return extracted
+
+
+async def check_single_link(
+    client: httpx.AsyncClient,
+    semaphore: asyncio.Semaphore,
+    item: dict[str, str],
+) -> dict[str, Any]:
+    url = item["url"]
+    tag_type = item["tag_type"]
+
+    if not is_safe_link_url(url):
+        return {
+            "url": url,
+            "tag_type": tag_type,
+            "status_code": None,
+            "is_broken": True,
+            "response_time_ms": 0,
+            "error_detail": "Bloqueado por filtro anti-SSRF",
+        }
+
+    async with semaphore:
+        start = time.perf_counter()
+        try:
+            resp = await client.get(url, follow_redirects=True, timeout=LINK_TIMEOUT_SECONDS)
+            elapsed_ms = int((time.perf_counter() - start) * 1000)
+            is_broken = resp.status_code >= 400
+            return {
+                "url": url,
+                "tag_type": tag_type,
+                "status_code": resp.status_code,
+                "is_broken": is_broken,
+                "response_time_ms": elapsed_ms,
+                "error_detail": f"HTTP {resp.status_code}" if is_broken else None,
+            }
+        except httpx.TimeoutException:
+            elapsed_ms = int((time.perf_counter() - start) * 1000)
+            return {
+                "url": url,
+                "tag_type": tag_type,
+                "status_code": None,
+                "is_broken": True,
+                "response_time_ms": elapsed_ms,
+                "error_detail": f"Timeout > {LINK_TIMEOUT_SECONDS}s",
+            }
+        except Exception as exc:
+            elapsed_ms = int((time.perf_counter() - start) * 1000)
+            return {
+                "url": url,
+                "tag_type": tag_type,
+                "status_code": None,
+                "is_broken": True,
+                "response_time_ms": elapsed_ms,
+                "error_detail": str(exc)[:180],
+            }
+
+
+def compute_scores(link_results: list[dict[str, Any]], ssl_info: dict[str, Any], sec_headers: dict[str, Optional[str]]) -> tuple[float, int]:
+    total = len(link_results)
+    broken = sum(1 for r in link_results if r["is_broken"])
+    valid = total - broken
+
+    broken_ratio_pct = round((broken / total) * 100.0, 2) if total > 0 else 0.0
+    valid_ratio = (valid / total) if total > 0 else 1.0
+
+    # 60 pts por enlaces válidos + 25 pts por SSL/TLS + 15 pts por cabeceras de seguridad
+    link_points = valid_ratio * 60.0
+
+    ssl_points = 0.0
+    if ssl_info["is_https"] and ssl_info["is_valid"]:
+        days = ssl_info.get("days_remaining")
+        if days is not None and days >= 30:
+            ssl_points = 25.0
+        elif days is not None and days >= 15:
+            ssl_points = 18.0
+        else:
+            ssl_points = 10.0
+
+    present_headers = sum(1 for h in SECURITY_HEADER_NAMES if sec_headers.get(h))
+    header_points = (present_headers / len(SECURITY_HEADER_NAMES)) * 15.0
+
+    health_score = max(0, min(100, int(round(link_points + ssl_points + header_points))))
+    return broken_ratio_pct, health_score
+
+
+async def run_scan(ctx: dict[str, Any], job_id: str, target_url: str) -> dict[str, Any]:
+    db_pool: asyncpg.Pool = ctx["db_pool"]
+    redis_client: aioredis.Redis = ctx["redis"]
+    scan_start = time.perf_counter()
+
+    logger.info("Worker %s iniciando escaneo job_id=%s target=%s", WORKER_ID, job_id, target_url)
+
+    async with db_pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE scans SET status = 'RUNNING', worker_id = $2 WHERE id = $1::uuid",
+            job_id,
+            WORKER_ID,
+        )
+
+    try:
+        async with httpx.AsyncClient(
+            headers={"User-Agent": "LinkPulse-Scanner/1.0 (+https://linkpulse.local)"},
+            follow_redirects=True,
+            timeout=LINK_TIMEOUT_SECONDS,
+        ) as client:
+            main_resp = await client.get(target_url)
+            main_html = main_resp.text if "html" in main_resp.headers.get("content-type", "").lower() else ""
+
+            sec_headers = {
+                header: main_resp.headers.get(header)
+                for header in SECURITY_HEADER_NAMES
+            }
+
+            extracted = extract_links(main_html, str(main_resp.url), MAX_LINKS_PER_SCAN)
+            semaphore = asyncio.Semaphore(CONCURRENCY_LIMIT)
+            link_tasks = [check_single_link(client, semaphore, item) for item in extracted]
+            ssl_task = asyncio.to_thread(inspect_ssl_certificate_sync, target_url)
+
+            link_results, ssl_info = await asyncio.gather(
+                asyncio.gather(*link_tasks),
+                ssl_task,
+            )
+
+        broken_ratio_pct, health_score = compute_scores(link_results, ssl_info, sec_headers)
+        total_links = len(link_results)
+        broken_links = sum(1 for r in link_results if r["is_broken"])
+        valid_links = total_links - broken_links
+        duration_sec = time.perf_counter() - scan_start
+        duration_ms = int(duration_sec * 1000)
+        completed_at = datetime.datetime.now(tz=datetime.timezone.utc)
+
+        async with db_pool.acquire() as conn:
+            async with conn.transaction():
+                await conn.execute(
+                    """
+                    UPDATE scans
+                    SET status = 'COMPLETED',
+                        total_links = $2,
+                        valid_links = $3,
+                        broken_links = $4,
+                        broken_ratio_pct = $5,
+                        health_score = $6,
+                        security_headers = $7::jsonb,
+                        worker_id = $8,
+                        scan_duration_ms = $9,
+                        completed_at = $10
+                    WHERE id = $1::uuid
+                    """,
+                    job_id,
+                    total_links,
+                    valid_links,
+                    broken_links,
+                    broken_ratio_pct,
+                    health_score,
+                    json.dumps(sec_headers),
+                    WORKER_ID,
+                    duration_ms,
+                    completed_at,
+                )
+
+                if link_results:
+                    await conn.executemany(
+                        """
+                        INSERT INTO link_results (scan_id, url, tag_type, status_code, is_broken, response_time_ms, error_detail)
+                        VALUES ($1::uuid, $2, $3, $4, $5, $6, $7)
+                        """,
+                        [
+                            (
+                                job_id,
+                                r["url"],
+                                r["tag_type"],
+                                r["status_code"],
+                                r["is_broken"],
+                                r["response_time_ms"],
+                                r["error_detail"],
+                            )
+                            for r in link_results
+                        ],
+                    )
+
+                await conn.execute(
+                    """
+                    INSERT INTO ssl_checks (scan_id, hostname, is_https, is_valid, issuer, subject, not_after, days_remaining, error_message)
+                    VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9)
+                    ON CONFLICT (scan_id) DO UPDATE SET
+                        is_https = EXCLUDED.is_https,
+                        is_valid = EXCLUDED.is_valid,
+                        issuer = EXCLUDED.issuer,
+                        subject = EXCLUDED.subject,
+                        not_after = EXCLUDED.not_after,
+                        days_remaining = EXCLUDED.days_remaining,
+                        error_message = EXCLUDED.error_message
+                    """,
+                    job_id,
+                    ssl_info["hostname"],
+                    ssl_info["is_https"],
+                    ssl_info["is_valid"],
+                    ssl_info["issuer"],
+                    ssl_info["subject"],
+                    ssl_info["not_after"],
+                    ssl_info["days_remaining"],
+                    ssl_info["error_message"],
+                )
+
+        # Actualizar métricas Prometheus
+        SCANS_TOTAL.labels(status="completed").inc()
+        if broken_links > 0:
+            BROKEN_LINKS_FOUND_TOTAL.inc(broken_links)
+        BROKEN_LINKS_RATIO_PERCENT.labels(target=target_url).set(broken_ratio_pct)
+        WEB_HEALTH_SCORE.labels(target=target_url).set(health_score)
+        if ssl_info["days_remaining"] is not None:
+            SSL_DAYS_REMAINING.labels(target=target_url).set(ssl_info["days_remaining"])
+        SCAN_DURATION_SECONDS.observe(duration_sec)
+
+        result_payload = {
+            "job_id": job_id,
+            "target_url": target_url,
+            "status": "COMPLETED",
+            "source": "worker",
+            "cache_hit": False,
+            "worker_id": WORKER_ID,
+            "metrics": {
+                "total_links": total_links,
+                "valid_links": valid_links,
+                "broken_links": broken_links,
+                "broken_ratio_pct": broken_ratio_pct,
+                "health_score": health_score,
+                "scan_duration_ms": duration_ms,
+            },
+            "security_headers": sec_headers,
+            "ssl": {
+                **ssl_info,
+                "not_after": ssl_info["not_after"].isoformat() if ssl_info["not_after"] else None,
+            },
+            "links": link_results,
+            "error_message": None,
+            "completed_at": completed_at.isoformat(),
+        }
+
+        await redis_client.setex(build_cache_key(target_url), CACHE_TTL_SECONDS, json.dumps(result_payload))
+        logger.info(
+            "Worker %s completó job_id=%s score=%d broken=%d/%d en %dms",
+            WORKER_ID,
+            job_id,
+            health_score,
+            broken_links,
+            total_links,
+            duration_ms,
+        )
+        return result_payload
+
+    except Exception as exc:
+        duration_sec = time.perf_counter() - scan_start
+        SCANS_TOTAL.labels(status="failed").inc()
+        SCAN_DURATION_SECONDS.observe(duration_sec)
+        logger.exception("Worker %s falló procesando job_id=%s: %s", WORKER_ID, job_id, exc)
+        async with db_pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE scans
+                SET status = 'FAILED',
+                    worker_id = $2,
+                    error_message = $3,
+                    scan_duration_ms = $4,
+                    completed_at = NOW()
+                WHERE id = $1::uuid
+                """,
+                job_id,
+                WORKER_ID,
+                str(exc)[:300],
+                int(duration_sec * 1000),
+            )
+        raise
+
+
+async def on_startup(ctx: dict[str, Any]) -> None:
+    start_http_server(METRICS_PORT)
+    ctx["db_pool"] = await asyncpg.create_pool(dsn=DATABASE_URL, min_size=2, max_size=10)
+    ctx["redis"] = aioredis.from_url(REDIS_URL, decode_responses=True)
+    logger.info("Worker %s listo. Servidor Prometheus en puerto %d.", WORKER_ID, METRICS_PORT)
+
+
+async def on_shutdown(ctx: dict[str, Any]) -> None:
+    if "redis" in ctx:
+        await ctx["redis"].aclose()
+    if "db_pool" in ctx:
+        await ctx["db_pool"].close()
+
+
+class WorkerSettings:
+    functions = [run_scan]
+    on_startup = on_startup
+    on_shutdown = on_shutdown
+    redis_settings = RedisSettings.from_dsn(REDIS_URL)
+    max_jobs = 10
+    job_timeout = 60

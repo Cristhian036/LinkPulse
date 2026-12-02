@@ -1,0 +1,81 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: linkpulse-critical-alerts
+    folder: LinkPulse
+    interval: 15s
+    rules:
+      - uid: linkpulse_service_down
+        title: "LinkPulse — Caída de Servicio (up == 0)"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'up{job=~"api-gateway|scanner-worker|redis_exporter"}'
+              instant: true
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
+                  operator:
+                    type: and
+                  query:
+                    params: [A]
+                  reducer:
+                    type: last
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 30s
+        annotations:
+          summary: "Servicio crítico caído en LinkPulse"
+          description: "El target {{ $labels.job }} ({{ $labels.instance }}) reportó up == 0 durante más de 30 segundos."
+        labels:
+          severity: critical
+
+      - uid: linkpulse_ssl_expiring
+        title: "LinkPulse — Certificado SSL por Expirar (< 15 días)"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: "linkpulse_ssl_days_remaining"
+              instant: true
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [15]
+                  operator:
+                    type: and
+                  query:
+                    params: [A]
+                  reducer:
+                    type: last
+        noDataState: OK
+        execErrState: OK
+        for: 1m
+        annotations:
+          summary: "Certificado SSL/TLS próximo a expirar"
+          description: "El sitio {{ $labels.target }} tiene menos de 15 días de vigencia SSL restantes."
+        labels:
+          severity: warning

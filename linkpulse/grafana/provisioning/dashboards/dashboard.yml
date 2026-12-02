@@ -1,0 +1,12 @@
+apiVersion: 1
+
+providers:
+  - name: "LinkPulse Dashboards"
+    orgId: 1
+    folder: "LinkPulse"
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 15
+    allowUiUpdates: true
+    options:
+      path: /etc/grafana/provisioning/dashboards

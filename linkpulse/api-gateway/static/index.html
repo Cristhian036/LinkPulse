@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LinkPulse — Monitoreo de Enlaces, SSL y Observabilidad</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    body { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; background-color: #f6f8fb; }
+    .font-mono-num { font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; }
+    .surface-card { background: #ffffff; border: 1px solid rgba(226, 232, 240, 0.95); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.035); }
+  </style>
+</head>
+<body class="text-slate-900 min-h-screen antialiased">
+  <header class="bg-white/95 backdrop-blur-sm border-b border-slate-200/90 sticky top-0 z-20">
+    <div class="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
+      <a href="/" class="flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect width="24" height="24" rx="6" fill="#1D4ED8"></rect>
+          <path d="M4.5 12.5H8.2L10.3 7.5L13.4 16.5L15.6 12.5H19.5" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
+        </svg>
+        <span>LinkPulse</span>
+      </a>
+      <nav class="hidden sm:flex items-center gap-6 text-sm font-medium text-slate-600">
+        <a href="#scanner" class="hover:text-slate-900 whitespace-nowrap shrink-0">Escáner</a>
+        <a href="/health" target="_blank" rel="noopener noreferrer" class="hover:text-slate-900 whitespace-nowrap shrink-0">Salud API</a>
+        <a href="/metrics" target="_blank" rel="noopener noreferrer" class="hover:text-slate-900 whitespace-nowrap shrink-0">Métricas Prometheus</a>
+      </nav>
+      <button id="quickDemoTopBtn" type="button" class="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0">
+        Probar http://demo-site
+      </button>
+    </div>
+  </header>
+
+  <main id="scanner" class="max-w-6xl mx-auto px-6 py-10 space-y-8">
+    <section class="space-y-5">
+      <div class="space-y-1.5">
+        <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">Auditoría de enlaces rotos y vigencia SSL/TLS</h1>
+        <p class="text-sm text-slate-600 max-w-2xl leading-relaxed">
+          Analiza la integridad de enlaces, certificados TLS en puerto 443 y cabeceras HTTP de seguridad en una arquitectura Producer–Worker desacoplada.
+        </p>
+      </div>
+
+      <form id="scanForm" class="surface-card rounded-2xl p-5 sm:p-6 space-y-4">
+        <div class="space-y-2">
+          <label for="urlInput" class="block text-xs font-semibold text-slate-700">URL objetivo</label>
+          <div class="flex flex-col sm:flex-row gap-3">
+            <input
+              id="urlInput"
+              type="url"
+              required
+              placeholder="https://example.com o http://demo-site"
+              class="flex-1 px-4 py-2.5 text-sm font-mono-num bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/25 focus:border-blue-600"
+            />
+            <button
+              id="submitBtn"
+              type="submit"
+              class="px-6 py-2.5 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-xl transition-colors whitespace-nowrap shrink-0"
+            >
+              Escanear URL
+            </button>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-3 text-xs text-slate-500 pt-2 border-t border-slate-100">
+          <span class="font-medium text-slate-600">Pruebas rápidas:</span>
+          <button id="demoSiteBtn" type="button" class="text-blue-700 hover:underline font-medium font-mono-num">http://demo-site</button>
+          <span aria-hidden="true" class="text-slate-300">·</span>
+          <button id="httpsExampleBtn" type="button" class="text-blue-700 hover:underline font-medium font-mono-num">https://example.com</button>
+          <span aria-hidden="true" class="text-slate-300">·</span>
+          <span>Caché Redis TTL 5m y bloqueo de redes privadas activos</span>
+        </div>
+      </form>
+
+      <div id="errorBanner" class="hidden bg-red-50 border border-red-200 text-red-900 text-sm rounded-xl px-4 py-3.5" role="alert"></div>
+      <div id="statusBanner" class="hidden bg-blue-50 border border-blue-200 text-blue-950 text-sm rounded-xl px-4 py-3.5 flex items-center justify-between gap-4">
+        <span id="statusText">Encolando análisis en Redis...</span>
+        <span id="jobIdText" class="font-mono-num text-xs text-blue-700"></span>
+      </div>
+    </section>
+
+    <section id="resultsSection" class="hidden space-y-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-4">
+        <div>
+          <h2 id="resultTargetTitle" class="text-lg sm:text-xl font-bold text-slate-900 font-mono-num break-all"></h2>
+          <p id="resultMetaLine" class="text-xs text-slate-500 font-mono-num mt-1"></p>
+        </div>
+        <a
+          id="downloadCsvLink"
+          href="#"
+          class="inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl transition-colors whitespace-nowrap shrink-0"
+        >
+          Descargar CSV
+        </a>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="surface-card rounded-2xl p-5 flex flex-col justify-between gap-2">
+          <div class="text-xs font-medium text-slate-500">Índice de Salud Web</div>
+          <div id="cardHealthScore" class="text-3xl font-bold font-mono-num text-slate-900">--</div>
+          <div id="cardHealthNote" class="text-[11px] text-slate-500">Enlaces 60% · SSL 25% · Cabeceras 15%</div>
+        </div>
+
+        <div class="surface-card rounded-2xl p-5 flex flex-col justify-between gap-2">
+          <div class="text-xs font-medium text-slate-500">Enlaces Rotos</div>
+          <div>
+            <div id="cardBrokenRatio" class="text-3xl font-bold font-mono-num text-slate-900">--%</div>
+            <div class="mt-2.5 h-2 w-full rounded-full bg-slate-100 overflow-hidden flex">
+              <div id="barValidPct" class="h-full bg-green-500" style="width: 100%"></div>
+              <div id="barBrokenPct" class="h-full bg-red-500" style="width: 0%"></div>
+            </div>
+          </div>
+          <div id="cardBrokenCount" class="text-xs text-slate-500 font-mono-num">0 de 0 analizados</div>
+        </div>
+
+        <div class="surface-card rounded-2xl p-5 flex flex-col justify-between gap-2">
+          <div class="text-xs font-medium text-slate-500">Certificado SSL/TLS</div>
+          <div id="cardSslDays" class="text-2xl font-bold font-mono-num text-slate-900">--</div>
+          <div id="cardSslIssuer" class="text-xs text-slate-500 truncate">Sin inspección</div>
+        </div>
+
+        <div class="surface-card rounded-2xl p-5 flex flex-col justify-between gap-2">
+          <div class="text-xs font-medium text-slate-500">Cabeceras de Seguridad</div>
+          <div id="cardHeadersSummary" class="text-2xl font-bold font-mono-num text-slate-900">--</div>
+          <div id="cardHeadersList" class="text-xs text-slate-500 space-y-0.5"></div>
+        </div>
+      </div>
+
+      <div class="surface-card rounded-2xl overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="text-sm font-semibold text-slate-900">Detalle de enlaces analizados</div>
+          <div class="flex items-center gap-1 p-1 bg-slate-100 rounded-lg" role="group" aria-label="Filtrar enlaces">
+            <button data-filter="all" type="button" class="filter-btn px-3 py-1.5 text-xs font-medium rounded-md bg-white text-slate-900 shadow-sm">Todos</button>
+            <button data-filter="valid" type="button" class="filter-btn px-3 py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900">Válidos 200</button>
+            <button data-filter="broken" type="button" class="filter-btn px-3 py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900">Rotos / Error</button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                <th class="py-3 px-5">URL</th>
+                <th class="py-3 px-4">Tipo</th>
+                <th class="py-3 px-4">Estado HTTP</th>
+                <th class="py-3 px-4 text-right">Latencia</th>
+                <th class="py-3 px-5">Diagnóstico</th>
+              </tr>
+            </thead>
+            <tbody id="linksTableBody" class="divide-y divide-slate-100 text-sm"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const scanForm = document.getElementById('scanForm');
+    const urlInput = document.getElementById('urlInput');
+    const submitBtn = document.getElementById('submitBtn');
+    const errorBanner = document.getElementById('errorBanner');
+    const statusBanner = document.getElementById('statusBanner');
+    const statusText = document.getElementById('statusText');
+    const jobIdText = document.getElementById('jobIdText');
+    const resultsSection = document.getElementById('resultsSection');
+    const linksTableBody = document.getElementById('linksTableBody');
+    const filterButtons = Array.from(document.querySelectorAll('.filter-btn'));
+
+    let currentScan = null;
+    let activeFilter = 'all';
+    let pollTimer = null;
+
+    function stopPolling() {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    }
+
+    function showError(msg) {
+      errorBanner.textContent = msg;
+      errorBanner.classList.remove('hidden');
+    }
+
+    function clearError() {
+      errorBanner.textContent = '';
+      errorBanner.classList.add('hidden');
+    }
+
+    function renderLinksTable() {
+      if (!currentScan) return;
+      linksTableBody.replaceChildren();
+      const filtered = (currentScan.links || []).filter((item) => {
+        if (activeFilter === 'valid') return !item.is_broken;
+        if (activeFilter === 'broken') return item.is_broken;
+        return true;
+      });
+
+      if (filtered.length === 0) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 5;
+        td.className = 'py-8 px-5 text-center text-xs text-slate-500';
+        td.textContent = 'No hay enlaces que coincidan con el filtro seleccionado.';
+        tr.appendChild(td);
+        linksTableBody.appendChild(tr);
+        return;
+      }
+
+      filtered.forEach((link) => {
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-slate-50';
+
+        const urlTd = document.createElement('td');
+        urlTd.className = 'py-3 px-5 font-mono-num text-xs text-slate-800 max-w-md truncate';
+        urlTd.title = link.url;
+        urlTd.textContent = link.url;
+
+        const tagTd = document.createElement('td');
+        tagTd.className = 'py-3 px-4 font-mono-num text-xs text-slate-500';
+        tagTd.textContent = `<${link.tag_type}>`;
+
+        const statusTd = document.createElement('td');
+        statusTd.className = `py-3 px-4 font-mono-num text-xs font-semibold ${link.is_broken ? 'text-red-600' : 'text-green-600'}`;
+        statusTd.textContent = link.status_code ? `${link.status_code} ${link.is_broken ? 'Error' : 'OK'}` : 'Sin respuesta';
+
+        const timeTd = document.createElement('td');
+        timeTd.className = 'py-3 px-4 font-mono-num text-xs text-slate-700 text-right';
+        timeTd.textContent = `${link.response_time_ms} ms`;
+
+        const diagTd = document.createElement('td');
+        diagTd.className = 'py-3 px-5 text-xs text-slate-600';
+        diagTd.textContent = link.error_detail || (link.is_broken ? 'Recurso inaccesible' : 'Enlace operativo');
+
+        tr.append(urlTd, tagTd, statusTd, timeTd, diagTd);
+        linksTableBody.appendChild(tr);
+      });
+    }
+
+    function renderScanResult(data) {
+      currentScan = data;
+      resultsSection.classList.remove('hidden');
+
+      const metrics = data.metrics || {};
+      const sourceLabel = data.cache_hit || data.source === 'cache' ? 'Cache HIT (Redis TTL 5m)' : `Worker (${data.worker_id || 'scanner-worker'})`;
+      document.getElementById('resultTargetTitle').textContent = data.target_url;
+      document.getElementById('resultMetaLine').textContent =
+        `Origen: ${sourceLabel} · Job: ${data.job_id} · Duración: ${metrics.scan_duration_ms ?? 0} ms`;
+      document.getElementById('downloadCsvLink').href = `/api/scans/${encodeURIComponent(data.job_id)}/csv`;
+
+      const score = metrics.health_score ?? 0;
+      const scoreEl = document.getElementById('cardHealthScore');
+      scoreEl.textContent = `${score}/100`;
+      scoreEl.className = `text-3xl font-bold font-mono-num ${score >= 80 ? 'text-green-600' : score >= 50 ? 'text-amber-600' : 'text-red-600'}`;
+
+      const ratioNum = Number(metrics.broken_ratio_pct ?? 0);
+      const ratioEl = document.getElementById('cardBrokenRatio');
+      ratioEl.textContent = `${ratioNum.toFixed(1)}%`;
+      ratioEl.className = `text-3xl font-bold font-mono-num ${ratioNum === 0 ? 'text-green-600' : ratioNum <= 20 ? 'text-amber-600' : 'text-red-600'}`;
+      document.getElementById('barValidPct').style.width = `${Math.max(0, 100 - ratioNum)}%`;
+      document.getElementById('barBrokenPct').style.width = `${Math.min(100, ratioNum)}%`;
+      document.getElementById('cardBrokenCount').textContent = `${metrics.broken_links ?? 0} rotos de ${metrics.total_links ?? 0} enlaces`;
+
+      const ssl = data.ssl;
+      const sslDaysEl = document.getElementById('cardSslDays');
+      const sslIssuerEl = document.getElementById('cardSslIssuer');
+      if (!ssl || !ssl.is_https) {
+        sslDaysEl.textContent = 'Solo HTTP';
+        sslDaysEl.className = 'text-2xl font-bold font-mono-num text-amber-600';
+        sslIssuerEl.textContent = 'Sin cifrado TLS en puerto 443';
+      } else if (ssl.is_valid && ssl.days_remaining !== null) {
+        sslDaysEl.textContent = `${ssl.days_remaining} días`;
+        sslDaysEl.className = `text-2xl font-bold font-mono-num ${ssl.days_remaining < 15 ? 'text-red-600' : ssl.days_remaining < 30 ? 'text-amber-600' : 'text-green-600'}`;
+        sslIssuerEl.textContent = `Emisor: ${ssl.issuer || 'Desconocido'}`;
+      } else {
+        sslDaysEl.textContent = 'Inválido';
+        sslDaysEl.className = 'text-2xl font-bold font-mono-num text-red-600';
+        sslIssuerEl.textContent = ssl.error_message || 'Error en certificado TLS';
+      }
+
+      const headers = data.security_headers || {};
+      const headerNames = ['Strict-Transport-Security', 'X-Frame-Options', 'X-Content-Type-Options'];
+      const presentCount = headerNames.filter((h) => Boolean(headers[h])).length;
+      document.getElementById('cardHeadersSummary').textContent = `${presentCount}/3`;
+      const headersContainer = document.getElementById('cardHeadersList');
+      headersContainer.replaceChildren();
+      headerNames.forEach((h) => {
+        const line = document.createElement('div');
+        const ok = Boolean(headers[h]);
+        const label = h === 'Strict-Transport-Security' ? 'HSTS' : h;
+        line.className = `font-mono-num text-[11px] truncate ${ok ? 'text-green-700' : 'text-slate-400'}`;
+        line.title = `${h}: ${headers[h] || 'Ausente'}`;
+        line.textContent = `${ok ? 'OK' : '--'} · ${label}`;
+        headersContainer.appendChild(line);
+      });
+
+      renderLinksTable();
+    }
+
+    async function pollJob(jobId) {
+      stopPolling();
+      statusBanner.classList.remove('hidden');
+      jobIdText.textContent = `job_id: ${jobId}`;
+      statusText.textContent = 'Estado: PENDING — Esperando worker disponible...';
+
+      pollTimer = setInterval(async () => {
+        try {
+          const res = await fetch(`/api/scans/${encodeURIComponent(jobId)}`);
+          const data = await res.json();
+          if (!res.ok) {
+            stopPolling();
+            statusBanner.classList.add('hidden');
+            showError(data.detail || 'Error al consultar el estado del escaneo.');
+            return;
+          }
+
+          if (data.status === 'PENDING' || data.status === 'RUNNING') {
+            statusText.textContent = `Estado: ${data.status} — Inspeccionando enlaces, TLS y cabeceras...`;
+            return;
+          }
+
+          stopPolling();
+          statusBanner.classList.add('hidden');
+          if (data.status === 'FAILED') {
+            showError(data.error_message || 'El escaneo finalizó con error.');
+          } else {
+            renderScanResult(data);
+          }
+        } catch (err) {
+          stopPolling();
+          statusBanner.classList.add('hidden');
+          showError('Error de red al consultar el progreso del escaneo.');
+        }
+      }, 1000);
+    }
+
+    async function triggerScan(targetUrl) {
+      clearError();
+      stopPolling();
+      submitBtn.disabled = true;
+      try {
+        const res = await fetch('/api/scans', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: targetUrl }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showError(data.detail || 'URL rechazada por el servidor.');
+          return;
+        }
+        if (res.status === 200 && data.status === 'COMPLETED') {
+          statusBanner.classList.add('hidden');
+          renderScanResult(data);
+        } else {
+          await pollJob(data.job_id);
+        }
+      } catch (err) {
+        showError('No se pudo conectar con api-gateway.');
+      } finally {
+        submitBtn.disabled = false;
+      }
+    }
+
+    scanForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      triggerScan(urlInput.value.trim());
+    });
+
+    document.getElementById('demoSiteBtn').addEventListener('click', () => {
+      urlInput.value = 'http://demo-site';
+      triggerScan('http://demo-site');
+    });
+
+    document.getElementById('quickDemoTopBtn').addEventListener('click', () => {
+      urlInput.value = 'http://demo-site';
+      triggerScan('http://demo-site');
+    });
+
+    document.getElementById('httpsExampleBtn').addEventListener('click', () => {
+      urlInput.value = 'https://example.com';
+      triggerScan('https://example.com');
+    });
+
+    filterButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activeFilter = btn.dataset.filter;
+        filterButtons.forEach((b) => {
+          const active = b === btn;
+          b.className = active
+            ? 'filter-btn px-3 py-1.5 text-xs font-medium rounded-md bg-white text-slate-900 shadow-sm'
+            : 'filter-btn px-3 py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900';
+        });
+        renderLinksTable();
+      });
+    });
+  </script>
+</body>
+</html>
