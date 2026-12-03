@@ -24,23 +24,11 @@ interface AuthViewProps {
   onGoToScanner: () => void;
 }
 
-function GoogleMark() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" className="shrink-0">
-      <path
-        fill="#EA4335"
-        d="M12 10.2v3.9h5.4c-.2 1.3-1.5 3.8-5.4 3.8-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.3 14.6 2.4 12 2.4 6.7 2.4 2.4 6.7 2.4 12S6.7 21.6 12 21.6c6.9 0 9.2-4.8 9.2-7.3 0-.5-.1-.9-.1-1.3H12z"
-      />
-    </svg>
-  );
-}
-
 export function AuthView({ mode, onChangeMode, onSuccess, onGoToScanner }: AuthViewProps) {
   const {
     signingIn,
     authError,
     clearAuthError,
-    signInWithGoogle,
     signInWithPassword,
     registerWithPassword,
   } = useAuth();
@@ -116,15 +104,6 @@ export function AuthView({ mode, onChangeMode, onSuccess, onGoToScanner }: AuthV
     }
   };
 
-  const handleGoogleAccess = async () => {
-    setLocalError(null);
-    clearAuthError();
-    const ok = await signInWithGoogle();
-    if (ok) {
-      onSuccess();
-    }
-  };
-
   const isRegister = mode === 'register';
 
   return (
@@ -135,8 +114,8 @@ export function AuthView({ mode, onChangeMode, onSuccess, onGoToScanner }: AuthV
         </h1>
         <p className="text-sm text-zinc-600 dark:text-zinc-400 max-w-2xl">
           {isRegister
-            ? 'Regístrate con tu correo y contraseña o usa tu cuenta de Google para monitorear tus sitios web y recibir alertas en Telegram.'
-            : 'Accede con tu correo y contraseña o continúa con Google para administrar tus monitores, auditorías y canal de Telegram.'}
+            ? 'Regístrate con tu correo y contraseña para monitorear tus sitios web y recibir alertas en Telegram.'
+            : 'Accede con tu correo y contraseña para administrar tus monitores, auditorías y canal de Telegram.'}
         </p>
       </div>
 
@@ -370,26 +349,8 @@ export function AuthView({ mode, onChangeMode, onSuccess, onGoToScanner }: AuthV
             </button>
           </form>
 
-          {/* Divider + Google OAuth Option */}
-          <div className="max-w-lg space-y-4">
-            <div className="relative flex items-center">
-              <div className="flex-1 border-t border-zinc-200 dark:border-zinc-800" />
-              <span className="px-3 text-[11px] text-zinc-500 dark:text-zinc-400">
-                {isRegister ? 'o regístrate con' : 'o continúa con'}
-              </span>
-              <div className="flex-1 border-t border-zinc-200 dark:border-zinc-800" />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void handleGoogleAccess()}
-              disabled={signingIn}
-              className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-xs font-medium text-zinc-800 dark:text-zinc-100 bg-white dark:bg-[#18181B] border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-50 rounded-md transition-colors"
-            >
-              <GoogleMark />
-              <span>Continuar con Google</span>
-            </button>
-
+          {/* Footer Links */}
+          <div className="max-w-lg">
             <div className="pt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
               <span>
                 {isRegister ? '¿Ya tienes una cuenta?' : '¿Aún no tienes cuenta?'}{' '}

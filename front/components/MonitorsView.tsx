@@ -68,7 +68,7 @@ export function MonitorsView({
   onOpenAuth,
   onAuditCompleted,
 }: MonitorsViewProps) {
-  const { user, account, authLoading, signingIn, authError, signInWithGoogle, authorizedFetch } =
+  const { user, account, authLoading, authError, authorizedFetch } =
     useAuth();
 
   const [monitors, setMonitors] = useState<MonitorRecord[]>([]);
@@ -412,14 +412,6 @@ export function MonitorsView({
                 className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-zinc-800 dark:text-zinc-100 bg-white dark:bg-[#18181B] border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 rounded-md transition-colors whitespace-nowrap"
               >
                 <span>Crear cuenta</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void signInWithGoogle()}
-                disabled={signingIn}
-                className="inline-flex items-center gap-2 px-3.5 py-2.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 bg-white dark:bg-[#18181B] border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-50 rounded-md transition-colors whitespace-nowrap"
-              >
-                <span>{signingIn ? 'Conectando...' : 'Continuar con Google'}</span>
               </button>
             </div>
           </div>

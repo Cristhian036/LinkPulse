@@ -48,9 +48,7 @@ export function TelegramAlertsView({ onGoToScanner, onOpenAuth }: TelegramAlerts
     user,
     account,
     authLoading,
-    signingIn,
     authError,
-    signInWithGoogle,
     refreshAccount,
     setAccount,
     authorizedFetch,
@@ -602,15 +600,6 @@ export function TelegramAlertsView({ onGoToScanner, onOpenAuth }: TelegramAlerts
                   </button>
                 </>
               )}
-
-              <button
-                type="button"
-                onClick={() => void signInWithGoogle()}
-                disabled={signingIn}
-                className="inline-flex items-center gap-2 px-3.5 py-2.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 bg-white dark:bg-[#18181B] border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-50 rounded-md transition-colors whitespace-nowrap"
-              >
-                <span>{signingIn ? 'Conectando...' : 'Continuar con Google'}</span>
-              </button>
 
               {onGoToScanner && (
                 <button

@@ -30,9 +30,7 @@ export function ProfileView({ theme, onSetTheme, onNavigateTab, onOpenAuth }: Pr
     user,
     account,
     authLoading,
-    signingIn,
     authError,
-    signInWithGoogle,
     signOutUser,
     setAccount,
     refreshAccount,
@@ -121,7 +119,7 @@ export function ProfileView({ theme, onSetTheme, onNavigateTab, onOpenAuth }: Pr
                 Inicia sesión o crea tu cuenta
               </h2>
               <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed max-w-xl">
-                Usa tu correo y contraseña o tu cuenta de Google para mantener tus sitios monitoreados, guardar tu historial de auditorías y configurar tu propio bot de alertas en Telegram de forma privada.
+                Usa tu correo y contraseña para mantener tus sitios monitoreados, guardar tu historial de auditorías y configurar tu propio bot de alertas en Telegram de forma privada.
               </p>
             </div>
 
@@ -148,14 +146,6 @@ export function ProfileView({ theme, onSetTheme, onNavigateTab, onOpenAuth }: Pr
                 className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-zinc-800 dark:text-zinc-100 bg-white dark:bg-[#18181B] border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 rounded-md transition-colors whitespace-nowrap"
               >
                 <span>Crear cuenta</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void signInWithGoogle()}
-                disabled={signingIn}
-                className="inline-flex items-center gap-2 px-3.5 py-2.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 bg-white dark:bg-[#18181B] border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-50 rounded-md transition-colors whitespace-nowrap"
-              >
-                <span>{signingIn ? 'Conectando...' : 'Continuar con Google'}</span>
               </button>
               <button
                 type="button"
