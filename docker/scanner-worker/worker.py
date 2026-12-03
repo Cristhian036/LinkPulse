@@ -31,7 +31,7 @@ CACHE_TTL_SECONDS = int(os.getenv("CACHE_TTL_SECONDS", "60"))
 MAX_LINKS_PER_SCAN = int(os.getenv("MAX_LINKS_PER_SCAN", "100"))
 CONCURRENCY_LIMIT = int(os.getenv("CONCURRENCY_LIMIT", "10"))
 LINK_TIMEOUT_SECONDS = float(os.getenv("LINK_TIMEOUT_SECONDS", "5.0"))
-METRICS_PORT = int(os.getenv("METRICS_PORT", "8001"))
+METRICS_PORT = int(os.getenv("METRICS_PORT") or os.getenv("PORT") or "8001")
 WORKER_ID = socket.gethostname()
 
 ALLOWED_INTERNAL_HOSTS = {"demo-site"}

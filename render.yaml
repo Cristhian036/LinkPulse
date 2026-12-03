@@ -1,0 +1,44 @@
+services:
+  - type: web
+    name: linkpulse-web
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npx drizzle-kit push --config=back/db/drizzle.config.ts --force && npx tsx back/server.ts
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TZ
+        value: America/Lima
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: TOKEN_ENCRYPTION_KEY
+        generateValue: true
+      - key: SESSION_SECRET
+        generateValue: true
+
+  - type: web
+    name: linkpulse-scanner-worker
+    runtime: docker
+    dockerfilePath: ./docker/scanner-worker/Dockerfile
+    dockerContext: ./docker/scanner-worker
+    plan: free
+    healthCheckPath: /metrics
+    envVars:
+      - key: TZ
+        value: America/Lima
+      - key: REDIS_URL
+        sync: false
+      - key: CACHE_TTL_SECONDS
+        value: "60"
+      - key: MAX_LINKS_PER_SCAN
+        value: "100"
+      - key: CONCURRENCY_LIMIT
+        value: "10"
+      - key: LINK_TIMEOUT_SECONDS
+        value: "5.0"
+      - key: LOG_LEVEL
+        value: INFO

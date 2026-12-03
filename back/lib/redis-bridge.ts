@@ -43,7 +43,7 @@ export async function initRedisBridge(
 
     cmdClient.on('ready', () => {
       redisReady = true;
-      console.log(`[RedisBridge] Conectado a Redis (${REDIS_URL})`);
+      console.log(`[RedisBridge] Conectado a Redis (${REDIS_URL.replace(/:[^:@/]+@/, ':***@')})`);
     });
     cmdClient.on('error', () => {
       redisReady = false;

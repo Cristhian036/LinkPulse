@@ -29,6 +29,7 @@ services:
       TZ: America/Lima
       NODE_ENV: production
       PORT: "3000"
+      NODE_OPTIONS: "--max-old-space-size=384"
       SQL_HOST: postgres
       REDIS_URL: redis://redis:6379/0
       PROMETHEUS_URL: http://prometheus:9090
@@ -58,7 +59,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-60}
       MAX_LINKS_PER_SCAN: ${MAX_LINKS_PER_SCAN:-100}
-      CONCURRENCY_LIMIT: ${CONCURRENCY_LIMIT:-20}
+      CONCURRENCY_LIMIT: ${CONCURRENCY_LIMIT:-10}
       LINK_TIMEOUT_SECONDS: ${LINK_TIMEOUT_SECONDS:-5.0}
       METRICS_PORT: "8001"
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -72,7 +73,7 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "96mb", "--maxmemory-policy", "allkeys-lru"]
     volumes:
       - redis_data:/data
     networks:
@@ -112,7 +113,8 @@ services:
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.path=/prometheus"
-      - "--storage.tsdb.retention.time=7d"
+      - "--storage.tsdb.retention.time=2d"
+      - "--storage.tsdb.retention.size=256MB"
     volumes:
       - ./prometheus/prometheus.prod.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus

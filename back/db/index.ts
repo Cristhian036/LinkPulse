@@ -45,18 +45,36 @@ export function isTransientPgError(err: unknown): boolean {
 
 export const createPool = (): Pool => {
   if (!global._postgresPool) {
-    global._postgresPool = new Pool({
-      host: process.env.SQL_HOST,
-      user: process.env.SQL_USER,
-      password: process.env.SQL_PASSWORD,
-      database: process.env.SQL_DB_NAME,
-      max: 10,
-      idleTimeoutMillis: 20_000,
-      connectionTimeoutMillis: 20_000,
-      keepAlive: true,
-      keepAliveInitialDelayMillis: 10_000,
-      allowExitOnIdle: true,
-    });
+    const databaseUrl = (process.env.DATABASE_URL || '').trim();
+    const needsSsl =
+      process.env.PGSSLMODE === 'require' ||
+      /sslmode=require|neon\.tech|supabase\.co|render\.com/i.test(databaseUrl);
+
+    global._postgresPool = new Pool(
+      databaseUrl
+        ? {
+            connectionString: databaseUrl,
+            ssl: needsSsl ? { rejectUnauthorized: false } : undefined,
+            max: 10,
+            idleTimeoutMillis: 20_000,
+            connectionTimeoutMillis: 20_000,
+            keepAlive: true,
+            keepAliveInitialDelayMillis: 10_000,
+            allowExitOnIdle: true,
+          }
+        : {
+            host: process.env.SQL_HOST,
+            user: process.env.SQL_USER,
+            password: process.env.SQL_PASSWORD,
+            database: process.env.SQL_DB_NAME,
+            max: 10,
+            idleTimeoutMillis: 20_000,
+            connectionTimeoutMillis: 20_000,
+            keepAlive: true,
+            keepAliveInitialDelayMillis: 10_000,
+            allowExitOnIdle: true,
+          },
+    );
 
     global._postgresPool.on('error', (err) => {
       // Cloud SQL scale-to-zero and proxy rotations close idle sockets normally;
