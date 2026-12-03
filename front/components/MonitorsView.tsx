@@ -49,7 +49,7 @@ function formatRelativeTime(iso: string | null): string {
   if (diffSec < 60) return `hace ${diffSec}s`;
   if (diffSec < 3600) return `hace ${Math.floor(diffSec / 60)}m`;
   if (diffSec < 86400) return `hace ${Math.floor(diffSec / 3600)}h`;
-  return new Date(iso).toLocaleDateString('es-ES', { day: '2-digit', month: 'short' });
+  return new Date(iso).toLocaleDateString('es-PE', { timeZone: 'America/Lima', day: '2-digit', month: 'short' });
 }
 
 function formatDowntime(seconds: number | null): string | null {
@@ -482,7 +482,7 @@ export function MonitorsView({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => void loadData()}
@@ -557,8 +557,8 @@ export function MonitorsView({
       )}
 
       {/* Unified 4-Column KPI Grid */}
-      <section className="surface-panel rounded-lg grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 lg:divide-x divide-zinc-200 dark:divide-zinc-800 overflow-hidden">
-        <div className="p-4 flex flex-col justify-between gap-2">
+      <section className="surface-panel rounded-lg grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-px bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
+        <div className="p-4 bg-white dark:bg-[#111114] flex flex-col justify-between gap-2">
           <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
             Sitios operativos (UP)
           </span>
@@ -573,7 +573,7 @@ export function MonitorsView({
           </span>
         </div>
 
-        <div className="p-4 flex flex-col justify-between gap-2">
+        <div className="p-4 bg-white dark:bg-[#111114] flex flex-col justify-between gap-2">
           <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
             Caídas activas (DOWN)
           </span>
@@ -591,7 +591,7 @@ export function MonitorsView({
           </span>
         </div>
 
-        <div className="p-4 flex flex-col justify-between gap-2">
+        <div className="p-4 bg-white dark:bg-[#111114] flex flex-col justify-between gap-2">
           <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
             Disponibilidad promedio
           </span>
@@ -603,7 +603,7 @@ export function MonitorsView({
           </span>
         </div>
 
-        <div className="p-4 flex flex-col justify-between gap-2">
+        <div className="p-4 bg-white dark:bg-[#111114] flex flex-col justify-between gap-2">
           <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
             Alertas Telegram
           </span>
@@ -748,7 +748,7 @@ export function MonitorsView({
             </div>
           </div>
 
-          <div className="px-5 py-3 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-[#0D0D10] flex items-center justify-end gap-2">
+          <div className="px-5 py-3 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-[#0D0D10] flex flex-wrap items-center justify-end gap-2">
             <button
               type="button"
               onClick={resetForm}
@@ -783,7 +783,7 @@ export function MonitorsView({
                   : `(${monitors.length})`}
               </span>
             </h2>
-            <div className="relative">
+            <div className="relative w-full sm:w-auto">
               <Search
                 className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
                 aria-hidden="true"
@@ -794,7 +794,7 @@ export function MonitorsView({
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Buscar sitio o URL..."
                 aria-label="Buscar sitios monitoreados"
-                className="pl-8 pr-3 py-1.5 text-xs bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-zinc-800 rounded-md text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-amber-500 w-52"
+                className="pl-8 pr-3 py-1.5 text-xs bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-zinc-800 rounded-md text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-amber-500 w-full sm:w-52"
               />
             </div>
             {hasMonitorFilters && (
@@ -812,7 +812,7 @@ export function MonitorsView({
           </div>
 
           <div
-            className="flex items-center gap-0.5 p-0.5 bg-zinc-100 dark:bg-[#18181B] border border-zinc-200 dark:border-zinc-800 rounded-md self-start md:self-auto"
+            className="flex flex-wrap items-center gap-0.5 p-0.5 bg-zinc-100 dark:bg-[#18181B] border border-zinc-200 dark:border-zinc-800 rounded-md self-start md:self-auto max-w-full"
             role="group"
             aria-label="Filtrar sitios por estado"
           >
@@ -886,7 +886,148 @@ export function MonitorsView({
             </button>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+            {/* Mobile Monitor Cards (< md) */}
+            <div className="md:hidden divide-y divide-zinc-200 dark:divide-zinc-800">
+              {filteredMonitors.map((m) => (
+                <div key={`m-${m.id}`} className="p-4 space-y-3 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                        {m.name}
+                      </div>
+                      <div className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                        {m.url}
+                      </div>
+                      {m.last_error && (
+                        <div className="text-[11px] text-red-600 dark:text-red-400 break-words mt-0.5">
+                          {m.last_error}
+                        </div>
+                      )}
+                    </div>
+                    <div className="text-right font-mono shrink-0">
+                      <span
+                        className={`font-semibold ${
+                          m.status === 'UP'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : m.status === 'DOWN'
+                              ? 'text-red-600 dark:text-red-400'
+                              : m.status === 'DEGRADED'
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-zinc-500 dark:text-zinc-400'
+                        }`}
+                      >
+                        {m.status === 'UP'
+                          ? 'OPERATIVO'
+                          : m.status === 'DOWN'
+                            ? 'CAÍDO'
+                            : m.status === 'DEGRADED'
+                              ? 'DEGRADADO'
+                              : m.status === 'PAUSED'
+                                ? 'PAUSADO'
+                                : 'PENDIENTE'}
+                      </span>
+                      <div className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                        {m.last_http_status ? `HTTP ${m.last_http_status}` : formatRelativeTime(m.last_checked_at)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 p-2.5 rounded-md bg-zinc-50 dark:bg-[#0D0D10] border border-zinc-200/80 dark:border-zinc-800 font-mono tabular-nums text-[11px]">
+                    <div>
+                      <div className="text-zinc-500 dark:text-zinc-400 font-sans">Latencia</div>
+                      <div className="text-zinc-900 dark:text-zinc-100 font-semibold mt-0.5">
+                        {m.last_latency_ms !== null ? `${m.last_latency_ms} ms` : '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-zinc-500 dark:text-zinc-400 font-sans">Salud / SSL</div>
+                      <div className="text-zinc-900 dark:text-zinc-100 font-semibold mt-0.5">
+                        {m.last_health_score !== null ? `${m.last_health_score}/100` : '—'}
+                        {m.last_ssl_days !== null ? ` · ${m.last_ssl_days}d` : ''}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-zinc-500 dark:text-zinc-400 font-sans">Frecuencia</div>
+                      <div className="text-zinc-900 dark:text-zinc-100 font-semibold mt-0.5">
+                        {m.uptime_interval_min}m / {m.audit_interval_hours}h
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleCheckNow(m)}
+                        disabled={busyAction !== null}
+                        className="px-2.5 py-1.5 text-[11px] font-medium text-zinc-700 dark:text-zinc-200 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 rounded transition-colors"
+                      >
+                        {busyAction === `check-${m.id}` ? 'Probando...' : 'Comprobar'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleAuditNow(m)}
+                        disabled={busyAction !== null}
+                        className="px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300 bg-amber-500/12 hover:bg-amber-500/20 rounded transition-colors"
+                      >
+                        {busyAction === `audit-${m.id}` ? 'Auditando...' : 'Auditar'}
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleTogglePause(m)}
+                        disabled={busyAction !== null}
+                        aria-label={m.is_paused ? 'Reanudar monitor' : 'Pausar monitor'}
+                        className="p-1.5 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 rounded transition-colors"
+                      >
+                        {m.is_paused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEdit(m)}
+                        aria-label="Editar monitor"
+                        className="p-1.5 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 rounded transition-colors"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                      {confirmDeleteId === m.id ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleDelete(m.id)}
+                            disabled={busyAction !== null}
+                            className="px-2 py-1 text-[11px] font-semibold text-white bg-red-600 hover:bg-red-500 rounded transition-colors"
+                          >
+                            Eliminar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-2 py-1 text-[11px] font-medium text-zinc-600 dark:text-zinc-300 rounded"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(m.id)}
+                          aria-label="Eliminar monitor"
+                          className="p-1.5 text-zinc-500 hover:text-red-600 dark:hover:text-red-400 rounded transition-colors"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop & Tablet Table (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-[#0D0D10] text-xs font-medium text-zinc-500 dark:text-zinc-400">
@@ -1115,6 +1256,7 @@ export function MonitorsView({
               </tbody>
             </table>
           </div>
+          </>
         )}
       </section>
 
@@ -1135,7 +1277,7 @@ export function MonitorsView({
 
           {incidents.length > 0 && (
             <div
-              className="flex items-center gap-0.5 p-0.5 bg-zinc-100 dark:bg-[#18181B] border border-zinc-200 dark:border-zinc-800 rounded-md self-start sm:self-auto"
+              className="flex flex-wrap items-center gap-0.5 p-0.5 bg-zinc-100 dark:bg-[#18181B] border border-zinc-200 dark:border-zinc-800 rounded-md self-start sm:self-auto max-w-full"
               role="group"
               aria-label="Filtrar incidentes"
             >

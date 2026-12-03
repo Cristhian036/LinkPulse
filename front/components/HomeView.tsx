@@ -38,8 +38,6 @@ interface HomeViewProps {
   isSubmitting: boolean;
 }
 
-const LINK_LIMIT_OPTIONS: ScanLinkLimitOption[] = [50, 150, 300, 1000];
-
 const EXAMPLE_DOMAINS = [
   { label: 'example.com', url: 'https://example.com' },
   { label: 'wikipedia.org', url: 'https://www.wikipedia.org' },
@@ -140,7 +138,7 @@ export function HomeView({
     <div className="min-h-screen flex flex-col bg-[#F5F5F4] dark:bg-[#09090B] text-zinc-900 dark:text-zinc-100">
       {/* Strict 3-Zone Top Bar */}
       <header className="sticky top-0 z-30 border-b border-zinc-200/90 dark:border-zinc-800/90 bg-[#F5F5F4]/90 dark:bg-[#09090B]/90 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-6xl mx-auto px-4 sm:px-8 h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-8">
           {/* Zone 1: Brand Wordmark */}
           <a
             href="#inicio"
@@ -213,16 +211,51 @@ export function HomeView({
             )}
           </div>
         </div>
+
+        {/* Mobile Quick Module Bar */}
+        <nav
+          aria-label="Módulos móviles de LinkPulse"
+          className="md:hidden border-t border-zinc-200/70 dark:border-zinc-800/70 px-4 py-2 flex items-center gap-4 overflow-x-auto text-xs font-medium text-zinc-600 dark:text-zinc-400"
+        >
+          <button
+            type="button"
+            onClick={() => onOpenConsole('scanner')}
+            className="hover:text-zinc-950 dark:hover:text-zinc-100 whitespace-nowrap shrink-0"
+          >
+            Escáner
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenConsole('monitors')}
+            className="hover:text-zinc-950 dark:hover:text-zinc-100 whitespace-nowrap shrink-0"
+          >
+            Monitores
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenConsole('telegram')}
+            className="hover:text-zinc-950 dark:hover:text-zinc-100 whitespace-nowrap shrink-0"
+          >
+            Alertas
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenConsole('observability')}
+            className="hover:text-zinc-950 dark:hover:text-zinc-100 whitespace-nowrap shrink-0"
+          >
+            Observabilidad
+          </button>
+        </nav>
       </header>
 
       <main id="inicio" className="flex-1">
         {/* Hero Section with Direct URL Paste & Audit Input */}
-        <section className="max-w-6xl mx-auto px-5 sm:px-8 pt-14 sm:pt-20 pb-16 sm:pb-24">
+        <section className="max-w-6xl mx-auto px-4 sm:px-8 pt-10 sm:pt-20 pb-12 sm:pb-24">
           <div className="max-w-3xl">
-            <p className="text-xs font-mono uppercase tracking-[0.14em] text-amber-700 dark:text-amber-400 mb-4">
+            <p className="text-[11px] sm:text-xs font-mono uppercase tracking-[0.12em] sm:tracking-[0.14em] text-amber-700 dark:text-amber-400 mb-3 sm:mb-4">
               Auditoría técnica web · SSL/TLS · Monitoreo continuo
             </p>
-            <h1 className="text-[clamp(2.25rem,4.4vw,3.65rem)] leading-[1.07] font-bold tracking-tight text-zinc-950 dark:text-zinc-50 text-balance cursor-default">
+            <h1 className="text-[clamp(1.85rem,4.4vw,3.65rem)] leading-[1.09] font-bold tracking-tight text-zinc-950 dark:text-zinc-50 text-balance cursor-default">
               <ScrambleText
                 text="Pega un enlace y audita su estado en segundos."
                 durationMs={1500}
@@ -398,21 +431,12 @@ export function HomeView({
                   </button>
                 </div>
 
-                <label className="inline-flex items-center gap-2">
-                  <span className="text-zinc-500 dark:text-zinc-400">Límite:</span>
-                  <select
-                    value={maxLinks}
-                    onChange={(e) => onMaxLinksChange(Number(e.target.value) as ScanLinkLimitOption)}
-                    aria-label="Límite máximo de enlaces por auditoría"
-                    className="bg-transparent font-mono text-xs font-medium text-zinc-800 dark:text-zinc-200 border-b border-zinc-300 dark:border-zinc-700 py-0.5 focus:outline-none focus:border-amber-500 cursor-pointer"
-                  >
-                    {LINK_LIMIT_OPTIONS.map((limit) => (
-                      <option key={limit} value={limit} className="bg-white dark:bg-[#111114]">
-                        {limit} enlaces
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <span className="inline-flex items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-400">
+                  <span>Alcance:</span>
+                  <span className="font-mono font-medium text-zinc-800 dark:text-zinc-200">
+                    {user ? 'Todos los enlaces' : 'Hasta 100 enlaces (sin cuenta)'}
+                  </span>
+                </span>
 
                 <button
                   type="button"
@@ -428,8 +452,8 @@ export function HomeView({
               <p className="mt-2 text-[11px] text-amber-800 dark:text-amber-400/90">
                 Modo profundo activo: rastrea hasta 12 subpáginas internas,{' '}
                 <span className="font-mono">sitemap.xml</span> y recursos{' '}
-                <span className="font-mono">srcset/data-src</span> (límite ajustado a{' '}
-                <span className="font-mono">{maxLinks.toLocaleString('es-ES')}</span> enlaces).
+                <span className="font-mono">srcset/data-src</span> (
+                {user ? 'todos los enlaces con tu cuenta' : 'hasta 100 enlaces sin cuenta'}).
               </p>
             )}
           </div>
@@ -440,7 +464,7 @@ export function HomeView({
           aria-labelledby="capabilities-heading"
           className="border-t border-zinc-200 dark:border-zinc-800/90 bg-white/60 dark:bg-[#0D0D10]/70"
         >
-          <div className="max-w-6xl mx-auto px-5 sm:px-8 py-16 sm:py-20">
+          <div className="max-w-6xl mx-auto px-4 sm:px-8 py-12 sm:py-20">
             <div className="max-w-2xl mb-10">
               <h2
                 id="capabilities-heading"
@@ -591,7 +615,7 @@ export function HomeView({
           aria-labelledby="workflow-heading"
           className="border-t border-zinc-200 dark:border-zinc-800/90"
         >
-          <div className="max-w-6xl mx-auto px-5 sm:px-8 py-14 sm:py-16">
+          <div className="max-w-6xl mx-auto px-4 sm:px-8 py-12 sm:py-16">
             <h2
               id="workflow-heading"
               className="text-sm font-mono uppercase tracking-[0.12em] text-zinc-500 dark:text-zinc-400 mb-7"
@@ -642,7 +666,7 @@ export function HomeView({
 
       {/* Quiet Footer */}
       <footer className="border-t border-zinc-200 dark:border-zinc-800/90 bg-white/70 dark:bg-[#0D0D10]">
-        <div className="max-w-6xl mx-auto px-5 sm:px-8 py-7 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5">
+        <div className="max-w-6xl mx-auto px-4 sm:px-8 py-7 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5">
           <div className="flex items-center gap-3">
             <BrandMark />
             <div className="text-xs text-zinc-500 dark:text-zinc-400">

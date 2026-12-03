@@ -3,6 +3,7 @@ import {
   Activity,
   Bell,
   Globe,
+  ListChecks,
   LogOut,
   Menu,
   Moon,
@@ -20,6 +21,7 @@ import { ScrambleText } from './ScrambleText';
 
 export type ActiveTab =
   | 'scanner'
+  | 'audits'
   | 'monitors'
   | 'telegram'
   | 'observability'
@@ -47,10 +49,11 @@ const NAV_ITEMS: Array<{
   icon: typeof Globe;
 }> = [
   { id: 'scanner', label: 'Escáner', shortcut: '1', icon: Globe },
-  { id: 'monitors', label: 'Monitores', shortcut: '2', icon: Radar },
-  { id: 'telegram', label: 'Alertas Telegram', shortcut: '3', icon: Bell },
-  { id: 'observability', label: 'Observabilidad', shortcut: '4', icon: Activity },
-  { id: 'profile', label: 'Perfil', shortcut: '5', icon: User },
+  { id: 'audits', label: 'Auditorías', shortcut: '2', icon: ListChecks },
+  { id: 'monitors', label: 'Monitores', shortcut: '3', icon: Radar },
+  { id: 'telegram', label: 'Alertas Telegram', shortcut: '4', icon: Bell },
+  { id: 'observability', label: 'Observabilidad', shortcut: '5', icon: Activity },
+  { id: 'profile', label: 'Perfil', shortcut: '6', icon: User },
 ];
 
 function formatShortTime(iso: string): string {
@@ -58,7 +61,7 @@ function formatShortTime(iso: string): string {
   if (diffSec < 60) return 'ahora';
   if (diffSec < 3600) return `hace ${Math.floor(diffSec / 60)}m`;
   if (diffSec < 86400) return `hace ${Math.floor(diffSec / 3600)}h`;
-  return new Date(iso).toLocaleDateString('es-ES', { day: '2-digit', month: 'short' });
+  return new Date(iso).toLocaleDateString('es-PE', { timeZone: 'America/Lima', day: '2-digit', month: 'short' });
 }
 
 export function BrandMark() {
@@ -182,7 +185,7 @@ export function Sidebar({
                 />
                 <span className="truncate">{item.label}</span>
               </span>
-              <kbd className="text-[10px] font-mono text-zinc-400 dark:text-zinc-600 shrink-0">
+              <kbd className="hidden lg:inline text-[10px] font-mono text-zinc-400 dark:text-zinc-600 shrink-0">
                 {item.shortcut}
               </kbd>
             </button>
@@ -480,6 +483,7 @@ interface TopBarProps {
 
 const BREADCRUMBS: Record<ActiveTab, { root: string; page: string }> = {
   scanner: { root: 'LinkPulse', page: 'Escáner en Vivo' },
+  audits: { root: 'LinkPulse', page: 'Listas de Auditorías' },
   monitors: { root: 'LinkPulse', page: 'Monitores Continuos' },
   telegram: { root: 'LinkPulse', page: 'Alertas Telegram' },
   observability: { root: 'LinkPulse', page: 'Observabilidad' },
@@ -500,7 +504,7 @@ export function TopBar({
   const isAuthPage = activeTab === 'login' || activeTab === 'register';
 
   return (
-    <header className="h-14 bg-white/95 dark:bg-[#0D0D10]/95 backdrop-blur-sm border-b border-zinc-200 dark:border-zinc-800/90 px-4 sm:px-8 flex items-center justify-between gap-6 sticky top-0 z-20">
+    <header className="h-14 bg-white/95 dark:bg-[#0D0D10]/95 backdrop-blur-sm border-b border-zinc-200 dark:border-zinc-800/90 px-4 sm:px-8 flex items-center justify-between gap-3 sm:gap-6 sticky top-0 z-20">
       <div className="flex items-center gap-3 min-w-0">
         <button
           type="button"
@@ -533,14 +537,14 @@ export function TopBar({
             <button
               type="button"
               onClick={() => onOpenAuth('login')}
-              className="px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 bg-white dark:bg-[#18181B] border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 rounded-md transition-colors whitespace-nowrap"
+              className="px-2.5 sm:px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 bg-white dark:bg-[#18181B] border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 rounded-md transition-colors whitespace-nowrap"
             >
               Iniciar sesión
             </button>
             <button
               type="button"
               onClick={() => onOpenAuth('register')}
-              className="px-3.5 py-1.5 text-xs font-semibold text-zinc-950 bg-amber-500 hover:bg-amber-400 rounded-md transition-colors whitespace-nowrap"
+              className="px-3 sm:px-3.5 py-1.5 text-xs font-semibold text-zinc-950 bg-amber-500 hover:bg-amber-400 rounded-md transition-colors whitespace-nowrap"
             >
               Crear cuenta
             </button>

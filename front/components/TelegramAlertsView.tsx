@@ -717,7 +717,7 @@ export function TelegramAlertsView({ onGoToScanner, onOpenAuth }: TelegramAlerts
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {tg?.linked && (
             <button
               type="button"
@@ -1012,12 +1012,12 @@ export function TelegramAlertsView({ onGoToScanner, onOpenAuth }: TelegramAlerts
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => void handleTestBotConnection()}
                       disabled={busy !== null || (!botTokenInput.trim() && !tg?.bot_configured)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-800 dark:text-zinc-100 bg-white dark:bg-[#18181B] border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-50 rounded-md transition-colors whitespace-nowrap"
+                      className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-800 dark:text-zinc-100 bg-white dark:bg-[#18181B] border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-50 rounded-md transition-colors whitespace-nowrap"
                     >
                       <PlugZap className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
                       <span>{busy === 'test-bot' ? 'Probando...' : 'Probar conexión'}</span>
@@ -1026,7 +1026,7 @@ export function TelegramAlertsView({ onGoToScanner, onOpenAuth }: TelegramAlerts
                     <button
                       type="submit"
                       disabled={busy !== null || !botTokenInput.trim()}
-                      className="px-4 py-2 text-xs font-semibold text-zinc-950 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 rounded-md transition-colors whitespace-nowrap"
+                      className="flex-1 sm:flex-none px-4 py-2 text-xs font-semibold text-zinc-950 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 rounded-md transition-colors whitespace-nowrap"
                     >
                       {busy === 'save-token' ? 'Guardando...' : 'Guardar token'}
                     </button>
@@ -1137,7 +1137,7 @@ export function TelegramAlertsView({ onGoToScanner, onOpenAuth }: TelegramAlerts
 
                 {detectedChats.length > 0 && (
                   <div className="border border-zinc-200 dark:border-zinc-800 rounded-md bg-white dark:bg-[#111114] overflow-hidden">
-                    <div className="px-3.5 py-2 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between text-xs">
+                    <div className="px-3.5 py-2 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-1 text-xs">
                       <span className="font-semibold text-zinc-900 dark:text-zinc-100">
                         Chats recientes detectados en @{activeBotUsername || 'tu bot'} ({detectedChats.length})
                       </span>
@@ -1350,7 +1350,7 @@ export function TelegramAlertsView({ onGoToScanner, onOpenAuth }: TelegramAlerts
           {RULE_ROWS.map((rule) => (
             <div
               key={rule.key}
-              className="px-5 py-4 flex items-center justify-between gap-4 hover:bg-zinc-50/70 dark:hover:bg-[#18181B]/50 transition-colors"
+              className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 hover:bg-zinc-50/70 dark:hover:bg-[#18181B]/50 transition-colors"
             >
               <div className="space-y-0.5 min-w-0">
                 <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
@@ -1412,9 +1412,9 @@ export function TelegramAlertsView({ onGoToScanner, onOpenAuth }: TelegramAlerts
           </div>
 
           {incidents.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
               <div
-                className="inline-flex items-center rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#09090B] p-0.5 text-[11px]"
+                className="flex flex-wrap items-center rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#09090B] p-0.5 text-[11px] max-w-full"
                 role="tablist"
                 aria-label="Filtrar envíos por estado"
               >
@@ -1446,7 +1446,7 @@ export function TelegramAlertsView({ onGoToScanner, onOpenAuth }: TelegramAlerts
                 ))}
               </div>
 
-              <div className="relative">
+              <div className="relative w-full sm:w-auto">
                 <Search
                   className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
                   aria-hidden="true"
@@ -1457,7 +1457,7 @@ export function TelegramAlertsView({ onGoToScanner, onOpenAuth }: TelegramAlerts
                   onChange={(e) => setDeliverySearch(e.target.value)}
                   placeholder="Buscar evento o detalle..."
                   aria-label="Buscar en registro de envíos"
-                  className="pl-8 pr-7 py-1.5 text-xs bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-zinc-800 rounded-md text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-amber-500 w-48 sm:w-56"
+                  className="pl-8 pr-7 py-1.5 text-xs bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-zinc-800 rounded-md text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-amber-500 w-full sm:w-56"
                 />
                 {deliverySearch && (
                   <button
@@ -1507,7 +1507,54 @@ export function TelegramAlertsView({ onGoToScanner, onOpenAuth }: TelegramAlerts
           </div>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            {/* Mobile Deliveries (< md) */}
+            <div className="md:hidden divide-y divide-zinc-100 dark:divide-zinc-800/70">
+              {visibleDeliveries.map((item) => (
+                <div key={`m-${item.id}`} className="p-4 space-y-1.5 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                      {item.title}
+                    </span>
+                    <span className="font-mono shrink-0">
+                      {item.telegram_status === 'sent' ? (
+                        <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>Enviado</span>
+                        </span>
+                      ) : item.telegram_status === 'failed' ? (
+                        <span className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 font-semibold">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>Error</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-zinc-500 dark:text-zinc-400">
+                          <MinusCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>Omitido</span>
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                  <p className="text-zinc-600 dark:text-zinc-400 break-words leading-relaxed">
+                    {item.telegram_error
+                      ? `${item.detail} · ${item.telegram_error}`
+                      : item.detail}
+                  </p>
+                  <div className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                    {new Date(item.created_at).toLocaleString('es-PE', {
+                      timeZone: 'America/Lima',
+                      day: '2-digit',
+                      month: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      hour12: false,
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop & Tablet Table (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-[#0D0D10] text-xs font-medium text-zinc-500 dark:text-zinc-400">
@@ -1557,11 +1604,13 @@ export function TelegramAlertsView({ onGoToScanner, onOpenAuth }: TelegramAlerts
                         )}
                       </td>
                       <td className="py-2.5 px-5 text-right font-mono tabular-nums text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
-                        {new Date(item.created_at).toLocaleString('es-ES', {
+                        {new Date(item.created_at).toLocaleString('es-PE', {
+                          timeZone: 'America/Lima',
                           day: '2-digit',
                           month: '2-digit',
                           hour: '2-digit',
                           minute: '2-digit',
+                          hour12: false,
                         })}
                       </td>
                     </tr>
@@ -1570,7 +1619,7 @@ export function TelegramAlertsView({ onGoToScanner, onOpenAuth }: TelegramAlerts
               </table>
             </div>
 
-            <div className="px-5 py-2.5 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-[#0D0D10] flex items-center justify-between gap-3 text-xs text-zinc-500 dark:text-zinc-400">
+            <div className="px-5 py-2.5 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-[#0D0D10] flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-500 dark:text-zinc-400">
               <span className="font-mono tabular-nums">
                 Mostrando {visibleDeliveries.length} de {filteredDeliveries.length} envíos
               </span>

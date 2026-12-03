@@ -88,6 +88,7 @@ export function serializeScan(row: DbScan): ScanRecord {
       broken_ratio_pct: row.brokenRatioPct,
       health_score: row.healthScore,
       scan_duration_ms: row.scanDurationMs,
+      scan_mode: row.scanMode === 'deep' ? 'deep' : 'quick',
     },
     security_headers: row.securityHeaders,
     ssl: row.ssl,
@@ -579,6 +580,7 @@ export async function saveScanToDb(
         monitorId,
         targetUrl: record.target_url,
         status: record.status,
+        scanMode: record.metrics.scan_mode ?? 'quick',
         source: record.source,
         cacheHit: record.cache_hit,
         workerId: record.worker_id,
@@ -599,6 +601,7 @@ export async function saveScanToDb(
         target: scans.jobId,
         set: {
           status: record.status,
+          scanMode: record.metrics.scan_mode ?? 'quick',
           source: record.source,
           cacheHit: record.cache_hit,
           workerId: record.worker_id,
@@ -650,6 +653,21 @@ export async function getScanByJobIdForUser(
   } catch (error) {
     console.error('Database query failed in getScanByJobIdForUser:', error);
     throw new Error('No se pudo consultar el escaneo solicitado.', { cause: error });
+  }
+}
+
+export async function pruneOldScanLinks(retentionDays = 30): Promise<number> {
+  const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+  try {
+    const updated = await db
+      .update(scans)
+      .set({ links: [] })
+      .where(and(lte(scans.createdAt, cutoff), sql`jsonb_array_length(${scans.links}) > 0`))
+      .returning({ id: scans.id });
+    return updated.length;
+  } catch (error) {
+    console.error('Database query failed in pruneOldScanLinks:', error);
+    return 0;
   }
 }
 

@@ -23,6 +23,18 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { useAuth } from '../contexts/AuthContext';
 import type {
   LinkCheckResult,
   ScanDiagnostic,
@@ -45,13 +57,6 @@ type TagFilter = 'all' | 'a' | 'img' | 'assets' | 'sitemap';
 type GroupMode = 'none' | 'status' | 'domain';
 type SortField = 'default' | 'url' | 'status' | 'latency';
 type SortDir = 'asc' | 'desc';
-
-const LINK_LIMIT_OPTIONS: Array<{ value: ScanLinkLimitOption; label: string }> = [
-  { value: 50, label: 'Hasta 50 enlaces' },
-  { value: 150, label: 'Hasta 150 enlaces' },
-  { value: 300, label: 'Hasta 300 enlaces' },
-  { value: 1000, label: 'Sin límite (máx. 1,000)' },
-];
 
 interface LinkGroup {
   key: string;
@@ -236,6 +241,7 @@ interface ScannerViewProps {
   errorMsg: string | null;
   preflightDiagnostic: ScanDiagnostic | null;
   isDark: boolean;
+  hideSearchForm?: boolean;
 }
 
 const SECURITY_HEADERS = [
@@ -417,7 +423,9 @@ export function ScannerView({
   errorMsg,
   preflightDiagnostic,
   isDark,
+  hideSearchForm = false,
 }: ScannerViewProps) {
+  const { user } = useAuth();
   const [filter, setFilter] = useState<LinkFilter>('all');
   const [tagFilter, setTagFilter] = useState<TagFilter>('all');
   const [groupMode, setGroupMode] = useState<GroupMode>('status');
@@ -751,16 +759,18 @@ export function ScannerView({
     <div className="max-w-6xl mx-auto space-y-6">
       {/* Header & Target Input Frame */}
       <section className="space-y-4">
-        <div className="space-y-1">
-          <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-zinc-900 dark:text-zinc-100 leading-tight text-balance">
-            Auditoría de enlaces rotos y certificados SSL/TLS
-          </h1>
-          <p className="text-sm text-zinc-600 dark:text-zinc-400 max-w-2xl leading-relaxed">
-            Inspección asíncrona Producer–Worker con caché Redis de 5 minutos, límite configurable por escaneo (50 a 1,000 enlaces) y análisis TLS en puerto 443.
-          </p>
-        </div>
+        {!hideSearchForm && (
+          <>
+            <div className="space-y-1">
+              <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-zinc-900 dark:text-zinc-100 leading-tight text-balance">
+                Auditoría de enlaces rotos y certificados SSL/TLS
+              </h1>
+              <p className="text-sm text-zinc-600 dark:text-zinc-400 max-w-2xl leading-relaxed">
+                Inspección asíncrona Producer–Worker con caché Redis de 1 minuto, hasta 100 enlaces sin cuenta o todo el sitio con cuenta, y análisis TLS en puerto 443.
+              </p>
+            </div>
 
-        <form onSubmit={handleSubmit} className="surface-panel rounded-lg overflow-hidden">
+            <form onSubmit={handleSubmit} className="surface-panel rounded-lg overflow-hidden">
           <div className="p-4 sm:p-5 space-y-2.5">
             <label
               htmlFor="scan-url-input"
@@ -768,8 +778,8 @@ export function ScannerView({
             >
               URL objetivo a analizar
             </label>
-            <div className="flex flex-col sm:flex-row gap-2.5">
-              <div className="relative flex-1">
+            <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
+              <div className="relative flex-1 min-w-0">
                 <Globe
                   className="w-4 h-4 text-zinc-400 dark:text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                   aria-hidden="true"
@@ -794,61 +804,59 @@ export function ScannerView({
                   </button>
                 )}
               </div>
-              <div
-                role="group"
-                aria-label="Modo de escaneo"
-                className="inline-flex items-center p-0.5 bg-zinc-100 dark:bg-[#09090B] border border-zinc-300 dark:border-zinc-800 rounded-md shrink-0 self-stretch"
-              >
-                <button
-                  type="button"
-                  disabled={isSubmitting || isPolling}
-                  onClick={() => onScanModeChange('quick')}
-                  aria-pressed={scanMode === 'quick'}
-                  title="Escaneo rápido de la página actual (2–4 s)"
-                  className={`flex-1 sm:flex-none px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap disabled:opacity-50 ${
-                    scanMode === 'quick'
-                      ? 'bg-white dark:bg-[#222227] text-zinc-900 dark:text-zinc-100 shadow-xs'
-                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-                  }`}
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+                <div
+                  role="group"
+                  aria-label="Modo de escaneo"
+                  className="inline-flex items-center p-0.5 bg-zinc-100 dark:bg-[#09090B] border border-zinc-300 dark:border-zinc-800 rounded-md shrink-0 flex-1 sm:flex-none"
                 >
-                  Rápido
-                </button>
-                <button
-                  type="button"
-                  disabled={isSubmitting || isPolling}
-                  onClick={() => onScanModeChange('deep')}
-                  aria-pressed={scanMode === 'deep'}
-                  title="Rastreo multipágina (hasta 12 subpáginas internas + sitemap.xml + srcset/data-src)"
-                  className={`flex-1 sm:flex-none px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap disabled:opacity-50 ${
-                    scanMode === 'deep'
-                      ? 'bg-amber-500 text-zinc-950 font-semibold shadow-xs'
-                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-                  }`}
+                  <button
+                    type="button"
+                    disabled={isSubmitting || isPolling}
+                    onClick={() => onScanModeChange('quick')}
+                    aria-pressed={scanMode === 'quick'}
+                    title="Escaneo rápido de la página actual (2–4 s)"
+                    className={`flex-1 sm:flex-none px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap disabled:opacity-50 ${
+                      scanMode === 'quick'
+                        ? 'bg-white dark:bg-[#222227] text-zinc-900 dark:text-zinc-100 shadow-xs'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    Rápido
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSubmitting || isPolling}
+                    onClick={() => onScanModeChange('deep')}
+                    aria-pressed={scanMode === 'deep'}
+                    title="Rastreo multipágina (hasta 12 subpáginas internas + sitemap.xml + srcset/data-src)"
+                    className={`flex-1 sm:flex-none px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap disabled:opacity-50 ${
+                      scanMode === 'deep'
+                        ? 'bg-amber-500 text-zinc-950 font-semibold shadow-xs'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    Profundo
+                  </button>
+                </div>
+                <span
+                  className="px-3 py-2 text-xs font-medium bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-zinc-800 rounded-md text-zinc-600 dark:text-zinc-300 whitespace-nowrap shrink-0"
+                  title={
+                    user
+                      ? 'Con sesión iniciada se analizan todos los enlaces detectados'
+                      : 'Sin cuenta se analizan hasta 100 enlaces; inicia sesión para analizar todos'
+                  }
                 >
-                  Profundo
+                  {user ? 'Todos los enlaces' : 'Máx. 100 (sin cuenta)'}
+                </span>
+                <button
+                  type="submit"
+                  disabled={isSubmitting || isPolling || !urlInput.trim()}
+                  className="flex-1 sm:flex-none px-5 py-2 text-xs font-semibold text-zinc-950 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 rounded-md transition-colors whitespace-nowrap shrink-0"
+                >
+                  {isSubmitting || isPolling ? 'Escaneando...' : 'Escanear'}
                 </button>
               </div>
-              <select
-                id="scan-max-links"
-                aria-label="Límite máximo de enlaces a inspeccionar"
-                value={maxLinks}
-                onChange={(e) => onMaxLinksChange(Number(e.target.value) as ScanLinkLimitOption)}
-                disabled={isSubmitting || isPolling}
-                className="px-3 py-2 text-xs font-medium bg-zinc-50 dark:bg-[#09090B] border border-zinc-300 dark:border-zinc-800 rounded-md text-zinc-800 dark:text-zinc-200 focus:outline-none focus:border-amber-500 transition-colors shrink-0"
-              >
-                {LINK_LIMIT_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="submit"
-                disabled={isSubmitting || isPolling || !urlInput.trim()}
-                className="px-5 py-2 text-xs font-semibold text-zinc-950 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 rounded-md transition-colors whitespace-nowrap shrink-0"
-              >
-                {isSubmitting || isPolling ? 'Escaneando...' : 'Escanear'}
-              </button>
             </div>
           </div>
 
@@ -860,16 +868,11 @@ export function ScannerView({
                 </strong>{' '}
                 rastrea hasta 12 subpáginas internas,{' '}
                 <span className="font-mono">sitemap.xml</span> y recursos{' '}
-                <span className="font-mono">srcset/data-src</span> (límite de{' '}
-                <strong className="font-mono text-zinc-700 dark:text-zinc-300">
-                  {maxLinks.toLocaleString('es-ES')} enlaces
+                <span className="font-mono">srcset/data-src</span> (
+                <strong className="text-zinc-700 dark:text-zinc-300">
+                  {user ? 'todos los enlaces del sitio' : 'hasta 100 enlaces sin cuenta'}
                 </strong>
-                ). Puede tardar unos segundos más que el modo rápido.
-              </span>
-            ) : maxLinks === 1000 ? (
-              <span>
-                Modo completo (página actual): analiza todos los enlaces de esta URL con techo de seguridad técnico de{' '}
-                <strong className="font-mono text-zinc-700 dark:text-zinc-300">1,000 enlaces</strong>. En páginas grandes puede tardar más.
+                ).
               </span>
             ) : (
               <span>
@@ -879,6 +882,8 @@ export function ScannerView({
             )}
           </div>
         </form>
+          </>
+        )}
 
         {activeErrorDiagnostic ? (
           <ScanDiagnosticBanner
@@ -902,32 +907,196 @@ export function ScannerView({
           )
         )}
 
-        {isPolling && currentScan && (
-          <div className="space-y-4" aria-busy="true">
-            <div
-              role="status"
-              className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-amber-950 dark:text-amber-200 text-xs sm:text-sm rounded-md px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-            >
-              <span>
-                Estado <strong className="font-mono">{currentScan.status}</strong> —{' '}
-                {currentScan.metrics.scan_mode === 'deep'
-                  ? 'Rastreo profundo multipágina + sitemap.xml, certificado TLS y cabeceras HTTP...'
-                  : 'Evaluando enlaces, certificado TLS y cabeceras HTTP...'}
-              </span>
-              <span className="font-mono text-xs text-amber-700 dark:text-amber-400 tabular-nums">
-                Trabajo #{currentScan.job_id.slice(0, 8)}
-              </span>
-            </div>
-            <div className="surface-panel rounded-lg divide-y divide-zinc-200 dark:divide-zinc-800 overflow-hidden">
-              {[0, 1, 2, 3].map((row) => (
-                <div key={row} className="px-5 py-3.5 flex items-center justify-between gap-4">
-                  <div className="h-3.5 w-64 max-w-[60%] bg-zinc-200 dark:bg-zinc-800 rounded animate-pulse" />
-                  <div className="h-3.5 w-20 bg-zinc-200 dark:bg-zinc-800 rounded animate-pulse" />
+        {isPolling && currentScan && (() => {
+          const progress = currentScan.progress;
+          const pct = progress?.percent ?? (currentScan.status === 'RUNNING' ? 5 : 1);
+          const phaseLabel =
+            progress?.phase === 'verifying'
+              ? `Verificando enlaces (${progress.processed_links}/${progress.total_links})`
+              : progress?.phase === 'discovering'
+                ? `Descubriendo enlaces y sitemap.xml (${progress.total_links} detectados)`
+                : progress?.phase === 'fetching'
+                  ? 'Descargando HTML inicial y certificado TLS...'
+                  : currentScan.metrics.scan_mode === 'deep'
+                    ? 'Iniciando rastreo profundo multipágina...'
+                    : 'Iniciando análisis...';
+          const chartData = (progress?.timeline ?? [])
+            .filter((pt) => (pt.latency_ms ?? 0) > 0 || pt.status === 'broken')
+            .map((pt) => ({
+              label: pt.label || `#${pt.processed}`,
+              latencyMs: pt.latency_ms ?? 0,
+              status: pt.status ?? 'ok',
+            }));
+          const avgLiveMs = progress?.avg_latency_ms ?? 0;
+          const recentLinks = progress?.recent_links ?? [];
+
+          return (
+            <div className="space-y-4" aria-busy="true">
+              <div
+                role="status"
+                className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-amber-950 dark:text-amber-200 text-xs sm:text-sm rounded-md px-4 py-3 space-y-2.5"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <span>
+                    Estado <strong className="font-mono">{currentScan.status}</strong> — {phaseLabel}
+                  </span>
+                  <span className="font-mono text-xs text-amber-700 dark:text-amber-400 tabular-nums">
+                    Trabajo #{currentScan.job_id.slice(0, 8)} • {pct}%
+                  </span>
                 </div>
-              ))}
+                <div className="h-2 w-full bg-amber-200/70 dark:bg-amber-950 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-amber-500 transition-all duration-300"
+                    style={{ width: `${Math.max(2, pct)}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="surface-panel rounded-lg p-4 sm:p-5 space-y-4">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div className="p-2.5 rounded-md bg-zinc-50 dark:bg-[#0D0D10] border border-zinc-200 dark:border-zinc-800">
+                    <div className="text-zinc-500 dark:text-zinc-400">Verificados</div>
+                    <div className="font-mono text-base font-semibold text-zinc-900 dark:text-zinc-100 tabular-nums">
+                      {progress?.processed_links ?? 0} / {progress?.total_links ?? '—'}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-md bg-emerald-500/5 border border-emerald-500/20">
+                    <div className="text-emerald-700 dark:text-emerald-400">Válidos</div>
+                    <div className="font-mono text-base font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                      {progress?.valid_links ?? 0}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-md bg-red-500/5 border border-red-500/20">
+                    <div className="text-red-700 dark:text-red-400">Rotos</div>
+                    <div className="font-mono text-base font-semibold text-red-700 dark:text-red-300 tabular-nums">
+                      {progress?.broken_links ?? 0}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-md bg-zinc-50 dark:bg-[#0D0D10] border border-zinc-200 dark:border-zinc-800">
+                    <div className="text-zinc-500 dark:text-zinc-400">Tiempo transcurrido</div>
+                    <div className="font-mono text-base font-semibold text-zinc-900 dark:text-zinc-100 tabular-nums">
+                      {((progress?.elapsed_ms ?? 0) / 1000).toFixed(1)}s
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                  <div className="lg:col-span-7">
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                        Latencia HTTP en vivo por enlace (ms)
+                      </span>
+                      {avgLiveMs > 0 && (
+                        <span className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 tabular-nums">
+                          Prom. actual: {avgLiveMs} ms
+                        </span>
+                      )}
+                    </div>
+                    <div className="h-48 w-full">
+                      {chartData.length > 0 ? (
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart data={chartData} margin={{ top: 6, right: 12, left: 0, bottom: 0 }}>
+                            <CartesianGrid
+                              strokeDasharray="3 3"
+                              stroke={isDark ? '#27272A' : '#E4E4E7'}
+                              vertical={false}
+                            />
+                            <XAxis
+                              dataKey="label"
+                              tick={{ fontSize: 10, fill: isDark ? '#A1A1AA' : '#52525B' }}
+                            />
+                            <YAxis
+                              tick={{ fontSize: 11, fill: isDark ? '#A1A1AA' : '#52525B' }}
+                              unit=" ms"
+                              allowDecimals={false}
+                            />
+                            <Tooltip
+                              contentStyle={{
+                                backgroundColor: isDark ? '#18181B' : '#FFFFFF',
+                                borderColor: isDark ? '#27272A' : '#E4E4E7',
+                                fontSize: '12px',
+                              }}
+                              formatter={(value: unknown) => [`${value} ms`, 'Latencia HTTP']}
+                            />
+                            {avgLiveMs > 0 && (
+                              <ReferenceLine
+                                y={avgLiveMs}
+                                stroke="#F59E0B"
+                                strokeDasharray="4 4"
+                              />
+                            )}
+                            <Bar
+                              dataKey="latencyMs"
+                              radius={[3, 3, 0, 0]}
+                              isAnimationActive={false}
+                            >
+                              {chartData.map((entry, idx) => (
+                                <Cell
+                                  key={`${entry.label}-${idx}`}
+                                  fill={
+                                    entry.status === 'broken'
+                                      ? '#EF4444'
+                                      : entry.status === 'slow' || entry.status === 'restricted'
+                                        ? '#F59E0B'
+                                        : '#10B981'
+                                  }
+                                />
+                              ))}
+                            </Bar>
+                          </BarChart>
+                        </ResponsiveContainer>
+                      ) : (
+                        <div className="h-full flex items-center justify-center text-xs text-zinc-500 dark:text-zinc-400 border border-dashed border-zinc-200 dark:border-zinc-800 rounded-md">
+                          Esperando primeros resultados de enlaces...
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="lg:col-span-5">
+                    <div className="text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-2">
+                      Últimos enlaces verificados
+                    </div>
+                    <div className="h-48 overflow-hidden rounded-md border border-zinc-200 dark:border-zinc-800 divide-y divide-zinc-200 dark:divide-zinc-800 bg-zinc-50/50 dark:bg-[#0D0D10]">
+                      {recentLinks.length > 0 ? (
+                        recentLinks.map((item, idx) => (
+                          <div
+                            key={`${item.url}-${idx}`}
+                            className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                          >
+                            <span className="font-mono text-zinc-700 dark:text-zinc-300 truncate min-w-0">
+                              {item.url}
+                            </span>
+                            <div className="flex items-center gap-2 shrink-0 font-mono tabular-nums">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                  item.is_broken
+                                    ? 'bg-red-500/15 text-red-600 dark:text-red-400'
+                                    : item.access_restricted
+                                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                      : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                }`}
+                              >
+                                {item.status_code ?? 'ERR'}
+                              </span>
+                              <span className="text-[11px] text-zinc-500 dark:text-zinc-400 w-14 text-right">
+                                {item.response_time_ms} ms
+                              </span>
+                            </div>
+                          </div>
+                        ))
+                      ) : (
+                        <div className="h-full flex items-center justify-center text-xs text-zinc-500 dark:text-zinc-400 px-3 text-center">
+                          Los enlaces aparecerán aquí conforme se verifiquen...
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </section>
 
       {/* Empty State */}
@@ -984,9 +1153,11 @@ export function ScannerView({
           {/* Result Header Strip */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-zinc-200 dark:border-zinc-800">
             <div className="min-w-0">
-              <h2 className="text-base sm:text-lg font-bold text-zinc-900 dark:text-zinc-100 font-mono truncate">
-                {currentScan.target_url}
-              </h2>
+              {!hideSearchForm && (
+                <h2 className="text-base sm:text-lg font-bold text-zinc-900 dark:text-zinc-100 font-mono truncate">
+                  {currentScan.target_url}
+                </h2>
+              )}
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400 mt-1 font-mono tabular-nums">
                 <span
                   className={
@@ -996,17 +1167,43 @@ export function ScannerView({
                   }
                 >
                   {currentScan.cache_hit
-                    ? 'Cache HIT · Redis TTL 5m'
+                    ? 'Cache HIT · Redis TTL 1m'
                     : `Worker · ${currentScan.worker_id || 'scanner-worker'}`}
                 </span>
                 <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">
                   /
                 </span>
                 <span>Job {currentScan.job_id.slice(0, 8)}</span>
-                <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">
-                  /
-                </span>
-                <span>Duración {currentScan.metrics.scan_duration_ms ?? 0} ms</span>
+                {!hideSearchForm && (
+                  <>
+                    <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">
+                      /
+                    </span>
+                    <span>
+                      Tiempo total:{' '}
+                      {currentScan.metrics.scan_duration_ms
+                        ? `${(currentScan.metrics.scan_duration_ms / 1000).toFixed(2)}s (${currentScan.metrics.scan_duration_ms} ms)`
+                        : '0 ms'}
+                    </span>
+                    {links.length > 0 && (() => {
+                      const measured = links.filter((l) => l.response_time_ms > 0);
+                      if (measured.length === 0) return null;
+                      const avgMs = Math.round(
+                        measured.reduce((s, l) => s + l.response_time_ms, 0) / measured.length,
+                      );
+                      return (
+                        <>
+                          <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">
+                            /
+                          </span>
+                          <span title="Promedio de tiempo de respuesta HTTP individual por cada enlace verificado">
+                            Latencia prom.: {avgMs} ms
+                          </span>
+                        </>
+                      );
+                    })()}
+                  </>
+                )}
                 {currentScan.metrics.scan_mode === 'deep' && (
                   <>
                     <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">
@@ -1080,9 +1277,9 @@ export function ScannerView({
           )}
 
           {/* Unified 4-Column Architectural Metric Grid (No Floating Cards) */}
-          <div className="surface-panel rounded-lg grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-zinc-200 dark:divide-zinc-800 overflow-hidden">
+          <div className="surface-panel rounded-lg grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-px bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
             {/* Cell 1: Health Score */}
-            <div className="p-4 sm:p-5 flex flex-col justify-between gap-2.5">
+            <div className="p-4 sm:p-5 bg-white dark:bg-[#111114] flex flex-col justify-between gap-2.5">
               <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
                 Índice de Salud Web
               </div>
@@ -1116,7 +1313,7 @@ export function ScannerView({
                 links.length > 0 ? (restrictedCount / links.length) * 100 : 0;
               const validPct = Math.max(0, 100 - displayBrokenRatio - restrictedPct);
               return (
-                <div className="p-4 sm:p-5 flex flex-col justify-between gap-2.5">
+                <div className="p-4 sm:p-5 bg-white dark:bg-[#111114] flex flex-col justify-between gap-2.5">
                   <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
                     Porcentaje de Enlaces Rotos
                   </div>
@@ -1159,7 +1356,7 @@ export function ScannerView({
             })()}
 
             {/* Cell 3: SSL/TLS */}
-            <div className="p-4 sm:p-5 flex flex-col justify-between gap-2.5">
+            <div className="p-4 sm:p-5 bg-white dark:bg-[#111114] flex flex-col justify-between gap-2.5">
               <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
                 Certificado SSL/TLS
               </div>
@@ -1208,7 +1405,7 @@ export function ScannerView({
             </div>
 
             {/* Cell 4: HTTP Security Headers */}
-            <div className="p-4 sm:p-5 flex flex-col justify-between gap-2.5">
+            <div className="p-4 sm:p-5 bg-white dark:bg-[#111114] flex flex-col justify-between gap-2.5">
               <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
                 Cabeceras de Seguridad HTTP
               </div>
@@ -1244,53 +1441,46 @@ export function ScannerView({
             </div>
           </div>
 
-          {/* Truncation Notice when the page has more unique links than the applied limit */}
-          {currentScan.metrics.links_truncated &&
-            typeof currentScan.metrics.detected_links === 'number' && (
-              <div
-                role="status"
-                className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 text-amber-950 dark:text-amber-200 text-xs rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-              >
-                <div className="flex items-start sm:items-center gap-2">
-                  <AlertTriangle
-                    className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0"
-                    aria-hidden="true"
-                  />
-                  <span>
-                    Se detectaron{' '}
-                    <strong className="font-mono tabular-nums">
-                      {currentScan.metrics.detected_links}
-                    </strong>{' '}
-                    enlaces únicos en esta página; se inspeccionaron{' '}
-                    <strong className="font-mono tabular-nums">
-                      {currentScan.metrics.total_links}
-                    </strong>{' '}
-                    {(currentScan.metrics.max_links_applied ?? 50) >= 1000
-                      ? '(techo de seguridad técnico de 1,000 enlaces).'
-                      : `según el límite configurado (${currentScan.metrics.max_links_applied ?? 50}).`}
-                  </span>
+          {/* Compact Timing & Latency Strip (only in main Scanner view; AuditsListView has its own chart panel) */}
+          {!hideSearchForm && (() => {
+            const measured = links.map((l) => l.response_time_ms).filter((ms) => ms > 0);
+            const avgMs =
+              measured.length > 0
+                ? Math.round(measured.reduce((a, b) => a + b, 0) / measured.length)
+                : 0;
+            const minMs = measured.length > 0 ? Math.min(...measured) : 0;
+            const maxMs = measured.length > 0 ? Math.max(...measured) : 0;
+            return (
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div className="surface-panel rounded-lg p-3.5">
+                  <div className="text-zinc-500 dark:text-zinc-400">Tiempo total auditoría</div>
+                  <div className="text-lg font-mono font-semibold text-zinc-900 dark:text-zinc-100 mt-0.5 tabular-nums">
+                    {currentScan.metrics.scan_duration_ms
+                      ? `${(currentScan.metrics.scan_duration_ms / 1000).toFixed(2)}s`
+                      : '—'}
+                  </div>
                 </div>
-
-                {(currentScan.metrics.max_links_applied ?? 50) < 1000 && (
-                  <button
-                    type="button"
-                    disabled={isSubmitting || isPolling}
-                    onClick={() => {
-                      onMaxLinksChange(1000);
-                      onUrlInputChange(currentScan.target_url);
-                      onSubmitScan(
-                        currentScan.target_url,
-                        1000,
-                        currentScan.metrics.scan_mode ?? scanMode,
-                      );
-                    }}
-                    className="px-3 py-1.5 text-xs font-semibold text-zinc-950 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 rounded-md transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
-                  >
-                    Analizar todos (máx. 1,000)
-                  </button>
-                )}
+                <div className="surface-panel rounded-lg p-3.5">
+                  <div className="text-zinc-500 dark:text-zinc-400">Latencia prom. / enlace</div>
+                  <div className="text-lg font-mono font-semibold text-amber-600 dark:text-amber-400 mt-0.5 tabular-nums">
+                    {avgMs > 0 ? `${avgMs} ms` : '—'}
+                  </div>
+                </div>
+                <div className="surface-panel rounded-lg p-3.5">
+                  <div className="text-zinc-500 dark:text-zinc-400">Enlace más rápido</div>
+                  <div className="text-lg font-mono font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5 tabular-nums">
+                    {minMs > 0 ? `${minMs} ms` : '—'}
+                  </div>
+                </div>
+                <div className="surface-panel rounded-lg p-3.5">
+                  <div className="text-zinc-500 dark:text-zinc-400">Enlace más lento</div>
+                  <div className="text-lg font-mono font-semibold text-zinc-900 dark:text-zinc-100 mt-0.5 tabular-nums">
+                    {maxMs > 0 ? `${maxMs} ms` : '—'}
+                  </div>
+                </div>
               </div>
-            )}
+            );
+          })()}
 
           {completedWarningDiagnostic && (
             <ScanDiagnosticBanner
@@ -1304,34 +1494,55 @@ export function ScannerView({
             <div className="px-4 sm:px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex flex-col gap-3">
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                    Enlaces inspeccionados
-                    <span className="ml-2 font-mono text-xs font-normal text-zinc-500 dark:text-zinc-400 tabular-nums">
-                      {hasActiveFilters
-                        ? `Mostrando ${filteredLinks.length} de ${links.length}`
-                        : `(${links.length})`}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                      Enlaces inspeccionados
+                      <span className="ml-2 font-mono text-xs font-normal text-zinc-500 dark:text-zinc-400 tabular-nums">
+                        {hasActiveFilters
+                          ? `Mostrando ${filteredLinks.length} de ${links.length}`
+                          : currentScan.metrics.links_truncated &&
+                              typeof currentScan.metrics.detected_links === 'number'
+                            ? `(${links.length} de ${currentScan.metrics.detected_links} detectados)`
+                            : `(${links.length})`}
+                      </span>
+                    </h3>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">
+                      #{currentScan.job_id.slice(0, 8)} •{' '}
+                      {new Date(currentScan.created_at).toLocaleString('es-PE', {
+                        timeZone: 'America/Lima',
+                        day: '2-digit',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        hour12: false,
+                      })}{' '}
+                      •{' '}
+                      {history.length === 0 || history[0]?.job_id === currentScan.job_id
+                        ? 'Más reciente'
+                        : 'Ejecución anterior'}
                     </span>
-                  </h3>
+                  </div>
                   <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
                     Haz clic en los encabezados para ordenar o selecciona cualquier fila para ver el diagnóstico completo.
+                    {currentScan.metrics.links_truncated &&
+                      (currentScan.metrics.max_links_applied ?? 100) <= 100 &&
+                      !user &&
+                      ' (Límite de 100 sin cuenta; inicia sesión para analizar todo el sitio).'}
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={resetTableFilters}
-                    disabled={!hasActiveFilters}
-                    tabIndex={hasActiveFilters ? 0 : -1}
-                    aria-hidden={!hasActiveFilters}
-                    className={`px-2.5 py-1.5 text-xs font-medium text-amber-700 dark:text-amber-400 hover:underline whitespace-nowrap transition-opacity ${
-                      hasActiveFilters ? 'opacity-100' : 'opacity-0 pointer-events-none select-none'
-                    }`}
-                  >
-                    Limpiar filtros
-                  </button>
+                <div className="flex flex-wrap items-center gap-2 w-full md:w-auto shrink-0">
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={resetTableFilters}
+                      className="px-2.5 py-1.5 text-xs font-medium text-amber-700 dark:text-amber-400 hover:underline whitespace-nowrap"
+                    >
+                      Limpiar filtros
+                    </button>
+                  )}
 
-                  <div className="relative">
+                  <div className="relative flex-1 sm:flex-none w-full sm:w-56">
                     <Search
                       className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
                       aria-hidden="true"
@@ -1342,16 +1553,16 @@ export function ScannerView({
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder="Buscar URL, estado o error..."
                       aria-label="Filtrar enlaces por URL o código HTTP"
-                      className="pl-8 pr-3 py-1.5 text-xs bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-zinc-800 rounded-md text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none focus:border-amber-500 w-56 transition-colors"
+                      className="pl-8 pr-3 py-1.5 text-xs bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-zinc-800 rounded-md text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none focus:border-amber-500 w-full transition-colors"
                     />
                   </div>
                 </div>
               </div>
 
-              {/* Row 1: Status filter (left) + Grouping selector (right) — fixed width, never wraps on desktop */}
+              {/* Row 1: Status filter (left) + Grouping selector (right) */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div
-                  className="flex items-center gap-0.5 p-0.5 bg-zinc-100 dark:bg-[#18181B] border border-zinc-200 dark:border-zinc-800 rounded-md"
+                  className="flex flex-wrap items-center gap-0.5 p-0.5 bg-zinc-100 dark:bg-[#18181B] border border-zinc-200 dark:border-zinc-800 rounded-md max-w-full"
                   role="group"
                   aria-label="Filtrar enlaces por estado"
                 >
@@ -1404,7 +1615,7 @@ export function ScannerView({
                 </div>
 
                 <div
-                  className="flex items-center gap-0.5 p-0.5 bg-zinc-100 dark:bg-[#18181B] border border-zinc-200 dark:border-zinc-800 rounded-md"
+                  className="flex flex-wrap items-center gap-0.5 p-0.5 bg-zinc-100 dark:bg-[#18181B] border border-zinc-200 dark:border-zinc-800 rounded-md max-w-full"
                   role="group"
                   aria-label="Agrupar enlaces inspeccionados"
                 >
@@ -1437,7 +1648,7 @@ export function ScannerView({
               {/* Row 2: Resource type filter (left) + Fixed-width Expand/Collapse control (right) */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div
-                  className="flex items-center gap-0.5 p-0.5 bg-zinc-100 dark:bg-[#18181B] border border-zinc-200 dark:border-zinc-800 rounded-md"
+                  className="flex flex-wrap items-center gap-0.5 p-0.5 bg-zinc-100 dark:bg-[#18181B] border border-zinc-200 dark:border-zinc-800 rounded-md max-w-full"
                   role="group"
                   aria-label="Filtrar por tipo de recurso"
                 >
@@ -1476,7 +1687,152 @@ export function ScannerView({
               </div>
             </div>
 
-            <div className="overflow-x-auto">
+            {/* Mobile Cards List (< md) */}
+            <div className="md:hidden divide-y divide-zinc-200 dark:divide-zinc-800">
+              {filteredLinks.length === 0 ? (
+                <div className="py-10 px-4 text-center space-y-2.5">
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    No hay enlaces que coincidan con los criterios seleccionados.
+                  </p>
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={resetTableFilters}
+                      className="inline-flex items-center px-3 py-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-500/12 hover:bg-amber-500/20 rounded-md transition-colors"
+                    >
+                      Restablecer filtros
+                    </button>
+                  )}
+                </div>
+              ) : (() => {
+                const renderMobileCard = (link: LinkCheckResult) => {
+                  const rowKey = `m-${link.tag_type}-${link.url}`;
+                  const restricted = isLinkAccessRestricted(link);
+                  const trulyBroken = link.is_broken && !restricted;
+                  const hasMeasuredLatency =
+                    link.response_time_ms > 0 || link.status_code !== null;
+                  const { host, path } = formatUrlParts(link.url);
+                  const isInternal = Boolean(targetHost && host.toLowerCase() === targetHost);
+                  const tagMeta = getFriendlyTagLabel(link.tag_type);
+                  const diagnosis = humanizeLinkDiagnosis(link, restricted, trulyBroken);
+                  const isRowSelected =
+                    selectedLink?.url === link.url &&
+                    selectedLink?.tag_type === link.tag_type;
+
+                  return (
+                    <button
+                      key={rowKey}
+                      type="button"
+                      onClick={() => setSelectedLink(link)}
+                      className={`w-full text-left px-4 py-3 space-y-1.5 transition-colors ${
+                        isRowSelected
+                          ? 'bg-amber-500/10 dark:bg-amber-500/12'
+                          : 'bg-white dark:bg-[#0D0D10] active:bg-zinc-50 dark:active:bg-[#18181B]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-mono text-xs font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                              {host}
+                            </span>
+                            <span className="text-[10px] font-medium text-zinc-400 dark:text-zinc-500 shrink-0">
+                              {isInternal ? 'Interno' : 'Externo'}
+                            </span>
+                          </div>
+                          {path && (
+                            <div className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                              {path}
+                            </div>
+                          )}
+                        </div>
+                        <span
+                          className={`inline-flex items-center gap-1 text-[11px] font-mono font-semibold tabular-nums shrink-0 ${
+                            restricted
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : trulyBroken
+                                ? 'text-red-600 dark:text-red-400'
+                                : 'text-emerald-700 dark:text-emerald-400'
+                          }`}
+                        >
+                          {link.status_code !== null
+                            ? restricted
+                              ? `${link.status_code} Restr.`
+                              : trulyBroken
+                                ? `${link.status_code}`
+                                : `${link.status_code} OK`
+                            : 'Sin resp.'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+                        <span className="truncate">{diagnosis.summary}</span>
+                        <span className="font-mono tabular-nums shrink-0">
+                          {tagMeta.label} · {hasMeasuredLatency ? `${link.response_time_ms} ms` : '—'}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                };
+
+                if (groupMode === 'none') {
+                  return filteredLinks.slice(0, visibleFlatCount).map((link) => renderMobileCard(link));
+                }
+
+                return groupedLinks.slice(0, visibleGroupsCount).map((group) => {
+                  const collapsed = isGroupCollapsed(group);
+                  const groupLimit = groupVisibleCounts[group.key] ?? batchSize;
+                  const visibleGroupLinks = collapsed ? [] : group.links.slice(0, groupLimit);
+                  const remaining = Math.max(0, group.links.length - visibleGroupLinks.length);
+
+                  return (
+                    <div key={`m-${group.key}`}>
+                      <button
+                        type="button"
+                        onClick={() => toggleGroup(group)}
+                        aria-expanded={!collapsed}
+                        className="w-full px-4 py-2.5 flex items-center justify-between gap-2 text-left bg-zinc-50 dark:bg-[#141418] text-xs"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          {collapsed ? (
+                            <ChevronRight className="w-3.5 h-3.5 text-zinc-500 shrink-0" aria-hidden="true" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5 text-zinc-500 shrink-0" aria-hidden="true" />
+                          )}
+                          <span className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                            {group.label}
+                          </span>
+                        </div>
+                        <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 shrink-0 tabular-nums">
+                          {group.links.length} · {collapsed ? 'Mostrar' : 'Ocultar'}
+                        </span>
+                      </button>
+                      {!collapsed && (
+                        <div className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
+                          {visibleGroupLinks.map((link) => renderMobileCard(link))}
+                          {remaining > 0 && (
+                            <div className="px-4 py-2.5 bg-zinc-50/70 dark:bg-[#101013] flex items-center justify-between gap-2 text-xs">
+                              <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                                {visibleGroupLinks.length}/{group.links.length}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleLoadMoreInGroup(group.key)}
+                                className="px-2.5 py-1 text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-500/12 rounded"
+                              >
+                                Cargar {Math.min(batchSize, remaining)} más
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+
+            {/* Desktop & Tablet Table (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-[#0D0D10] text-xs font-medium text-zinc-500 dark:text-zinc-400">
@@ -1521,9 +1877,10 @@ export function ScannerView({
                       <button
                         type="button"
                         onClick={() => handleToggleSort('latency')}
+                        title="Tiempo de respuesta HTTP individual por enlace (incluye TLS y redirecciones), distinto al tiempo total de la auditoría"
                         className="inline-flex items-center justify-end gap-1 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors"
                       >
-                        <span>Latencia</span>
+                        <span>Latencia HTTP</span>
                         {sortField === 'latency' ? (
                           sortDir === 'asc' ? (
                             <ArrowUp className="w-3 h-3 text-amber-600 dark:text-amber-400" />
@@ -1919,14 +2276,16 @@ export function ScannerView({
         </section>
       )}
 
-      {/* Recharts Historical Charts */}
-      <ScanHistoryCharts
-        history={history}
-        currentScan={currentScan}
-        activeJobId={currentScan?.job_id ?? null}
-        onSelectScan={onSelectScan}
-        isDark={isDark}
-      />
+      {/* Recharts Historical Charts (solo en Escáner principal) */}
+      {!hideSearchForm && (
+        <ScanHistoryCharts
+          history={history}
+          currentScan={currentScan}
+          activeJobId={currentScan?.job_id ?? null}
+          onSelectScan={onSelectScan}
+          isDark={isDark}
+        />
+      )}
 
       {/* Slide-Over Link Detail Drawer */}
       <LinkDetailDrawer

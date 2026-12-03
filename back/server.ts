@@ -1,12 +1,14 @@
 import 'dotenv/config';
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import path from 'node:path';
 import tls from 'node:tls';
+import { promisify } from 'node:util';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
-import { isTransientPgError } from './db/index.ts';
+import { checkPostgresHealth, isTransientPgError } from './db/index.ts';
 import {
   consumeTelegramLinkCode,
   createIncident,
@@ -27,6 +29,7 @@ import {
   listIncidentsForUser,
   listMonitorsByUser,
   listScansForUser,
+  pruneOldScanLinks,
   saveScanToDb,
   serializeMonitor,
   updateMonitorForUser,
@@ -106,6 +109,8 @@ import type {
   ObservabilitySummary,
   ScanDiagnostic,
   ScanMode,
+  ScanProgress,
+  ScanProgressPoint,
   ScanRecord,
   SecurityHeadersResult,
   SslCheckResult,
@@ -113,13 +118,17 @@ import type {
   WorkerReplicaStatus,
 } from './types/linkpulse.ts';
 
-const PORT = 3000;
-const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutos
-const DEFAULT_MAX_LINKS_PER_SCAN = 50;
-const SAFETY_MAX_LINKS_PER_SCAN = 1000;
-const CONCURRENCY_LIMIT = 10;
+const PORT = Number(process.env.PORT) || 3000;
+const CACHE_TTL_MS = 1 * 60 * 1000; // 1 minuto
+const DEFAULT_MAX_LINKS_PER_SCAN = 100;
+const ANONYMOUS_MAX_LINKS_PER_SCAN = 100;
+const AUTHENTICATED_MAX_LINKS_PER_SCAN = 10_000;
+const SAFETY_MAX_LINKS_PER_SCAN = AUTHENTICATED_MAX_LINKS_PER_SCAN;
+const CONCURRENCY_LIMIT = 20;
+const DEEP_VERIFY_CONCURRENCY = 6;
+const DEEP_PER_HOST_CONCURRENCY = 1;
 const MAIN_PAGE_TIMEOUT_MS = 12_000;
-const LINK_TIMEOUT_MS = 8_000;
+const LINK_TIMEOUT_MS = 5_000;
 const UPTIME_TIMEOUT_MS = 10_000;
 const LINKPULSE_DIR = path.resolve(process.cwd(), 'docker');
 
@@ -140,19 +149,22 @@ const BROWSER_LINK_HEADERS: Record<string, string> = {
   'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8',
 };
 
-function normalizeMaxLinks(raw: unknown): number {
+function normalizeMaxLinks(raw: unknown, isAuthenticated = false): number {
+  const maxAllowed = isAuthenticated
+    ? AUTHENTICATED_MAX_LINKS_PER_SCAN
+    : ANONYMOUS_MAX_LINKS_PER_SCAN;
   if (raw === null || raw === 'unlimited' || raw === 0) {
-    return SAFETY_MAX_LINKS_PER_SCAN;
+    return maxAllowed;
   }
   const num = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN;
   if (!Number.isFinite(num)) {
-    return DEFAULT_MAX_LINKS_PER_SCAN;
+    return Math.min(DEFAULT_MAX_LINKS_PER_SCAN, maxAllowed);
   }
-  return Math.max(10, Math.min(SAFETY_MAX_LINKS_PER_SCAN, Math.floor(num)));
+  return Math.max(10, Math.min(maxAllowed, Math.floor(num)));
 }
 
 function normalizeScanMode(raw: unknown): ScanMode {
-  return raw === 'deep' ? 'deep' : 'quick';
+  return raw === 'quick' ? 'quick' : 'deep';
 }
 
 // --- Estado del Runtime (Caché temporal, cola de workers y telemetría Prometheus) ---
@@ -255,61 +267,41 @@ const CONTAINER_SCRAPE_INTERVAL_SEC = 5;
 const MAX_CONTAINER_SAMPLES = 24;
 
 const eventLogs: ObservabilitySummary['logs'] = [];
+interface DockerContainerStat {
+  name: string;
+  cpuPct: number;
+  memoryMb: number;
+  up: 0 | 1;
+}
+
+let cachedDockerStatsAt = 0;
+let cachedDockerStats = new Map<string, DockerContainerStat>();
+
 const containerSeriesHistory: ContainerTelemetryPoint[] = [];
 
 function getLiveContainersSnapshot(): ContainerMetricStatus[] {
-  const procRssMb = Math.max(
-    48,
-    Math.min(480, Math.round(process.memoryUsage().rss / (1024 * 1024))),
-  );
   const activeJobs = workers.reduce((acc, w) => acc + w.active_jobs, 0);
   const queueLoad = jobQueue.length + activeJobs;
   const cacheMemBonus = Math.min(24, Math.round(cacheStore.size * 0.4));
   const jitter = (base: number, amp: number, min = 0.2) =>
     Number(Math.max(min, base + (Math.random() - 0.5) * amp).toFixed(1));
 
+  const redisUp: 0 | 1 = isRedisBridgeReady() ? 1 : 0;
   const coreContainers: ContainerMetricStatus[] = [
-    {
-      name: 'nginx',
-      role: 'proxy',
-      network: 'public_net',
-      up: 1,
-      cpu_pct: jitter(1.3 + activeJobs * 0.4, 0.5),
-      memory_mb: 24 + Math.min(8, activeJobs * 2),
-      memory_limit_mb: 128,
-    },
-    {
-      name: 'api-gateway',
-      role: 'api',
-      network: 'public_net + internal_net',
-      up: 1,
-      cpu_pct: jitter(4.6 + queueLoad * 1.4, 1.4),
-      memory_mb: procRssMb,
-      memory_limit_mb: 512,
-    },
     {
       name: 'redis',
       role: 'cache',
-      network: 'internal_net',
-      up: 1,
-      cpu_pct: jitter(1.7 + queueLoad * 0.5, 0.6),
-      memory_mb: 34 + cacheMemBonus,
+      network: 'public_net + internal_net',
+      up: redisUp,
+      cpu_pct: redisUp ? jitter(1.7 + queueLoad * 0.5, 0.6) : 0,
+      memory_mb: redisUp ? 34 + cacheMemBonus : 0,
       memory_limit_mb: 256,
-    },
-    {
-      name: 'postgres',
-      role: 'database',
-      network: 'internal_net',
-      up: 1,
-      cpu_pct: jitter(2.8 + activeJobs * 0.6, 0.8),
-      memory_mb: 118 + Math.min(28, Math.round(scansStore.size * 0.25)),
-      memory_limit_mb: 512,
     },
     {
       name: 'prometheus',
       role: 'monitoring',
       network: 'public_net + internal_net',
-      up: 1,
+      up: PROMETHEUS_URL ? 1 : 0,
       cpu_pct: jitter(3.4, 0.9),
       memory_mb: 142 + Math.min(16, Math.round(containerSeriesHistory.length * 0.4)),
       memory_limit_mb: 512,
@@ -318,27 +310,69 @@ function getLiveContainersSnapshot(): ContainerMetricStatus[] {
       name: 'grafana',
       role: 'monitoring',
       network: 'public_net + internal_net',
-      up: 1,
+      up: process.env.GRAFANA_URL ? 1 : 0,
       cpu_pct: jitter(2.5, 0.7),
       memory_mb: 128,
       memory_limit_mb: 512,
     },
+    {
+      name: 'cadvisor',
+      role: 'monitoring',
+      network: 'internal_net',
+      up: 1,
+      cpu_pct: jitter(1.8, 0.5),
+      memory_mb: 48,
+      memory_limit_mb: 256,
+    },
+    {
+      name: 'redis_exporter',
+      role: 'monitoring',
+      network: 'internal_net',
+      up: redisUp,
+      cpu_pct: redisUp ? jitter(0.6, 0.2) : 0,
+      memory_mb: redisUp ? 18 : 0,
+      memory_limit_mb: 128,
+    },
   ];
 
-  const workerContainers: ContainerMetricStatus[] = workers.map((w) => ({
-    name: w.id,
-    role: 'worker',
-    network: 'internal_net',
-    up: w.status === 'up' ? 1 : 0,
-    cpu_pct: w.status === 'up' ? jitter(w.cpu_pct, w.active_jobs > 0 ? 2.4 : 0.9, 0.5) : 0,
-    memory_mb:
-      w.status === 'up'
-        ? Math.max(48, Math.round(w.memory_mb + (Math.random() - 0.5) * (w.active_jobs > 0 ? 6 : 2)))
-        : 0,
-    memory_limit_mb: 256,
-  }));
+  const realWorkerStats = Array.from(cachedDockerStats.values()).filter((d) =>
+    d.name.startsWith('scanner-worker'),
+  );
+  const workerContainers: ContainerMetricStatus[] =
+    realWorkerStats.length > 0
+      ? realWorkerStats.map((d) => ({
+          name: d.name,
+          role: 'worker',
+          network: 'public_net + internal_net',
+          up: d.up,
+          cpu_pct: d.cpuPct,
+          memory_mb: d.memoryMb,
+          memory_limit_mb: 256,
+        }))
+      : workers.map((w) => ({
+          name: w.id,
+          role: 'worker',
+          network: 'internal_net',
+          up: w.status === 'up' ? 1 : 0,
+          cpu_pct: w.status === 'up' ? jitter(w.cpu_pct, w.active_jobs > 0 ? 2.4 : 0.9, 0.5) : 0,
+          memory_mb:
+            w.status === 'up'
+              ? Math.max(48, Math.round(w.memory_mb + (Math.random() - 0.5) * (w.active_jobs > 0 ? 6 : 2)))
+              : 0,
+          memory_limit_mb: 256,
+        }));
 
-  return [...coreContainers, ...workerContainers];
+  return [...coreContainers, ...workerContainers].map((c) => {
+    const dockerMatch = cachedDockerStats.get(c.name);
+    return dockerMatch
+      ? {
+          ...c,
+          up: dockerMatch.up,
+          cpu_pct: dockerMatch.cpuPct,
+          memory_mb: dockerMatch.memoryMb,
+        }
+      : c;
+  });
 }
 
 function buildTelemetryPoint(
@@ -355,9 +389,17 @@ function buildTelemetryPoint(
   const w1 = workerList.find((w) => w.name === 'scanner-worker-1') ?? workerList[0];
   const w2 = workerList.find((w) => w.name === 'scanner-worker-2') ?? workerList[1];
 
+  const peruTimeLabel = date.toLocaleTimeString('es-PE', {
+    timeZone: 'America/Lima',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+
   return {
     timestamp: iso,
-    label: iso.slice(11, 19),
+    label: peruTimeLabel,
     total_cpu_pct: totalCpu,
     workers_cpu_pct: workersCpu,
     core_cpu_pct: coreCpu,
@@ -380,16 +422,17 @@ function recordContainerTelemetrySample(customDate?: Date): ContainerMetricStatu
   return containers;
 }
 
-// Seed initial Prometheus scrape window (last 30s in 5s steps) so charts render live immediately
-(() => {
-  const now = Date.now();
-  for (let i = 5; i >= 0; i--) {
-    recordContainerTelemetrySample(new Date(now - i * CONTAINER_SCRAPE_INTERVAL_SEC * 1000));
-  }
-})();
+// Seed initial telemetry once module initialization completes and real Docker stats are fetched
+setTimeout(() => {
+  void getRealDockerStats().then(() => {
+    recordContainerTelemetrySample();
+  });
+}, 0);
 
 const containerSamplerTimer = setInterval(() => {
-  recordContainerTelemetrySample();
+  void getRealDockerStats().then(() => {
+    recordContainerTelemetrySample();
+  });
 }, CONTAINER_SCRAPE_INTERVAL_SEC * 1000);
 containerSamplerTimer.unref();
 
@@ -586,6 +629,60 @@ async function runWithConcurrency<T, R>(
   const runners = Array.from({ length: Math.min(limit, items.length) }, () => workerLoop());
   await Promise.all(runners);
   return results;
+}
+
+async function runWithHostLimit<T extends { url: string }, R>(
+  items: T[],
+  globalLimit: number,
+  perHostLimit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const activeByHost = new Map<string, number>();
+  const waitersByHost = new Map<string, Array<() => void>>();
+
+  const getHost = (rawUrl: string): string => {
+    try {
+      return new URL(rawUrl).hostname.toLowerCase();
+    } catch {
+      return 'unknown';
+    }
+  };
+
+  const acquireHost = async (host: string): Promise<void> => {
+    while ((activeByHost.get(host) ?? 0) >= perHostLimit) {
+      await new Promise<void>((resolve) => {
+        const list = waitersByHost.get(host) ?? [];
+        list.push(resolve);
+        waitersByHost.set(host, list);
+      });
+    }
+    activeByHost.set(host, (activeByHost.get(host) ?? 0) + 1);
+  };
+
+  const releaseHost = (host: string): void => {
+    const next = Math.max(0, (activeByHost.get(host) ?? 1) - 1);
+    if (next === 0) {
+      activeByHost.delete(host);
+    } else {
+      activeByHost.set(host, next);
+    }
+    const waiters = waitersByHost.get(host);
+    if (waiters && waiters.length > 0) {
+      const wake = waiters.shift();
+      if (waiters.length === 0) waitersByHost.delete(host);
+      wake?.();
+    }
+  };
+
+  return runWithConcurrency(items, globalLimit, async (item) => {
+    const host = getHost(item.url);
+    await acquireHost(host);
+    try {
+      return await fn(item);
+    } finally {
+      releaseHost(host);
+    }
+  });
 }
 
 const SITEMAP_TIMEOUT_MS = 6_000;
@@ -832,6 +929,7 @@ async function discoverSitemapUrls(effectiveUrl: string, maxUrls: number): Promi
 async function checkExternalLink(
   item: { url: string; tag_type: LinkTagType },
   pageOrigin?: string,
+  dnsCache?: Map<string, string | null>,
 ): Promise<LinkCheckResult> {
   const validation = validateScanUrl(item.url);
   if (!validation.ok || !validation.hostname) {
@@ -845,7 +943,13 @@ async function checkExternalLink(
     };
   }
 
-  const dnsErr = await verifyDnsNotPrivate(validation.hostname);
+  let dnsErr: string | null;
+  if (dnsCache && dnsCache.has(validation.hostname)) {
+    dnsErr = dnsCache.get(validation.hostname) ?? null;
+  } else {
+    dnsErr = await verifyDnsNotPrivate(validation.hostname);
+    dnsCache?.set(validation.hostname, dnsErr);
+  }
   if (dnsErr) {
     return {
       url: item.url,
@@ -869,20 +973,34 @@ async function checkExternalLink(
     }
   }
 
-  const start = Date.now();
+  let start = performance.now();
   try {
-    const resp = await fetch(item.url, {
-      method: 'GET',
+    let resp = await fetch(item.url, {
+      method: 'HEAD',
       redirect: 'follow',
       signal: AbortSignal.timeout(LINK_TIMEOUT_MS),
       headers,
     });
+    if (resp.status === 405 || resp.status === 501 || resp.status === 403 || resp.status === 400) {
+      try {
+        await resp.body?.cancel();
+      } catch {
+        // ignore body cancel error
+      }
+      start = performance.now();
+      resp = await fetch(item.url, {
+        method: 'GET',
+        redirect: 'follow',
+        signal: AbortSignal.timeout(LINK_TIMEOUT_MS),
+        headers,
+      });
+    }
     try {
       await resp.body?.cancel();
     } catch {
       // ignore body cancel error
     }
-    const elapsed = Date.now() - start;
+    const elapsed = Math.max(1, Math.round(performance.now() - start));
     const isRestricted = resp.status === 401 || resp.status === 403 || resp.status === 429;
     const isBroken = resp.status >= 400 && !isRestricted;
 
@@ -938,6 +1056,7 @@ async function runFullSiteAudit(
   isDemoSite: boolean,
   maxLinks = DEFAULT_MAX_LINKS_PER_SCAN,
   scanMode: ScanMode = 'quick',
+  onProgress?: (progress: ScanProgress) => void,
 ): Promise<{
   links: LinkCheckResult[];
   totalDetected: number;
@@ -950,6 +1069,88 @@ async function runFullSiteAudit(
   scanMode: ScanMode;
   pagesCrawled: number;
 }> {
+  const auditStartedAt = Date.now();
+  const timeline: ScanProgressPoint[] = [];
+  const recentLinks: NonNullable<ScanProgress['recent_links']> = [];
+  let latencySum = 0;
+  let measuredCount = 0;
+
+  const emitProgress = (
+    phase: ScanProgress['phase'],
+    processed: number,
+    total: number,
+    valid: number,
+    broken: number,
+    restricted: number,
+    recordPoint = false,
+    latestResult?: LinkCheckResult,
+  ) => {
+    if (!onProgress) return;
+    const elapsed = Math.max(0, Date.now() - auditStartedAt);
+    if (latestResult) {
+      if (latestResult.response_time_ms > 0) {
+        latencySum += latestResult.response_time_ms;
+        measuredCount += 1;
+      }
+      recentLinks.unshift({
+        url: latestResult.url,
+        status_code: latestResult.status_code,
+        is_broken: latestResult.is_broken,
+        access_restricted: latestResult.access_restricted,
+        response_time_ms: latestResult.response_time_ms,
+      });
+      if (recentLinks.length > 5) {
+        recentLinks.length = 5;
+      }
+    }
+    if (recordPoint) {
+      const pointStatus: ScanProgressPoint['status'] = latestResult
+        ? latestResult.access_restricted
+          ? 'restricted'
+          : latestResult.is_broken
+            ? 'broken'
+            : latestResult.response_time_ms >= 1000
+              ? 'slow'
+              : 'ok'
+        : 'ok';
+      timeline.push({
+        elapsed_ms: elapsed,
+        processed,
+        valid,
+        broken,
+        restricted,
+        latency_ms: latestResult?.response_time_ms ?? 0,
+        status: pointStatus,
+        label: `#${processed}`,
+      });
+      if (timeline.length > 45) {
+        timeline.shift();
+      }
+    }
+    const percent =
+      phase === 'completed'
+        ? 100
+        : total > 0
+          ? Math.min(99, Math.round((processed / total) * 100))
+          : phase === 'discovering'
+            ? 8
+            : 2;
+    onProgress({
+      phase,
+      processed_links: processed,
+      total_links: total,
+      valid_links: valid,
+      broken_links: broken,
+      restricted_links: restricted,
+      percent,
+      elapsed_ms: elapsed,
+      avg_latency_ms: measuredCount > 0 ? Math.round(latencySum / measuredCount) : 0,
+      recent_links: [...recentLinks],
+      timeline: [...timeline],
+    });
+  };
+
+  emitProgress('fetching', 0, 0, 0, 0, 0, false);
   if (isDemoSite) {
     await new Promise((r) => setTimeout(r, 380));
     const demoHtmlPath = path.resolve(LINKPULSE_DIR, 'demo-site', 'index.html');
@@ -1040,8 +1241,8 @@ async function runFullSiteAudit(
   const rawBody = isLikelyHtml ? await mainResp.text() : '';
   const html =
     contentType.includes('html') ||
-    contentType.includes('xhtml') ||
-    /<(!doctype\s+html|html\b|head\b|body\b|a\s+href)/i.test(rawBody)
+      contentType.includes('xhtml') ||
+      /<(!doctype\s+html|html\b|head\b|body\b|a\s+href)/i.test(rawBody)
       ? rawBody
       : '';
 
@@ -1063,6 +1264,7 @@ async function runFullSiteAudit(
   const isDeepMode = scanMode === 'deep';
   const extractedStats = extractLinksWithStats(html, effectiveUrl, maxLinks, isDeepMode);
   const allUnique = [...extractedStats.allUnique];
+  emitProgress('discovering', 0, allUnique.length, 0, 0, 0, false);
 
   // Check for fatal HTTP / WAF errors before doing any extra fallback requests
   const preClassification = classifyHttpResponse({
@@ -1172,12 +1374,57 @@ async function runFullSiteAudit(
     throw new ScanAuditError(responseClassification.fatal);
   }
 
+  const dnsCache = new Map<string, string | null>();
+  let processedCount = 0;
+  let validCount = 0;
+  let brokenCount = 0;
+  let restrictedCount = 0;
+  emitProgress('verifying', 0, extracted.length, 0, 0, 0, false);
+
+  const verifyOneLink = async (item: { url: string; tag_type: LinkTagType }) => {
+    const result = await checkExternalLink(item, pageOrigin, dnsCache);
+    processedCount += 1;
+    if (result.access_restricted) {
+      restrictedCount += 1;
+    } else if (result.is_broken) {
+      brokenCount += 1;
+    } else {
+      validCount += 1;
+    }
+    emitProgress(
+      'verifying',
+      processedCount,
+      extracted.length,
+      validCount,
+      brokenCount,
+      restrictedCount,
+      true,
+      result,
+    );
+    return result;
+  };
+
   const [links, sslInfo] = await Promise.all([
-    runWithConcurrency(extracted, CONCURRENCY_LIMIT, (item) =>
-      checkExternalLink(item, pageOrigin),
-    ),
+    isDeepMode
+      ? runWithHostLimit(
+        extracted,
+        DEEP_VERIFY_CONCURRENCY,
+        DEEP_PER_HOST_CONCURRENCY,
+        verifyOneLink,
+      )
+      : runWithConcurrency(extracted, CONCURRENCY_LIMIT, verifyOneLink),
     inspectTlsCertificate(effectiveUrl),
   ]);
+
+  emitProgress(
+    'completed',
+    extracted.length,
+    extracted.length,
+    validCount,
+    brokenCount,
+    restrictedCount,
+    false,
+  );
 
   return {
     links,
@@ -1655,12 +1902,22 @@ async function notifyUsersOfWorkerState(workerId: string, status: 'up' | 'down')
 
 // --- Background Continuous Monitor Scheduler (No startup probe, gentle 60s cadence) ---
 let schedulerRunning = false;
+let lastScanPruneAt = 0;
 
 async function runSchedulerTick(): Promise<void> {
   if (schedulerRunning) return;
   schedulerRunning = true;
   try {
+    if ((await checkPostgresHealth()) !== 'up') {
+      return;
+    }
     const now = new Date();
+
+    // Daily retention cleanup: prune heavy links JSON on scans older than 30 days
+    if (now.getTime() - lastScanPruneAt >= 24 * 60 * 60 * 1000) {
+      lastScanPruneAt = now.getTime();
+      await pruneOldScanLinks(30);
+    }
 
     // 1. Due uptime checks
     const dueUptime = await getDueUptimeMonitors(now, 8);
@@ -1724,6 +1981,13 @@ async function executeScanJob(
 
   record.status = 'RUNNING';
   record.worker_id = worker.id;
+  if (job.userId !== null) {
+    try {
+      await saveScanToDb(record, job.userId, job.monitorId);
+    } catch (dbErr) {
+      console.error('Could not persist running scan to PostgreSQL:', dbErr);
+    }
+  }
   pushLog(
     worker.id,
     'INFO',
@@ -1742,7 +2006,15 @@ async function executeScanJob(
       discoverySources,
       scanMode,
       pagesCrawled,
-    } = await runFullSiteAudit(job.targetUrl, job.isDemoSite, job.maxLinks, job.scanMode);
+    } = await runFullSiteAudit(
+      job.targetUrl,
+      job.isDemoSite,
+      job.maxLinks,
+      job.scanMode,
+      (progress) => {
+        record.progress = progress;
+      },
+    );
 
     const durationMs = Math.max(45, Date.now() - startMs);
     const metrics = {
@@ -2072,59 +2344,172 @@ function buildObservabilitySummary(): ObservabilitySummary {
   };
 }
 
+const execFileAsync = promisify(execFile);
+
+function parseMemToMb(raw: string): number {
+  const m = raw.trim().match(/^([\d.]+)\s*(B|KiB|KB|MiB|MB|GiB|GB)/i);
+  if (!m) return 0;
+  const val = Number(m[1]);
+  if (!Number.isFinite(val)) return 0;
+  const unit = m[2].toLowerCase();
+  if (unit === 'gib' || unit === 'gb') return Math.round(val * 1024);
+  if (unit === 'kib' || unit === 'kb') return Math.max(1, Math.round(val / 1024));
+  if (unit === 'b') return 0;
+  return Math.round(val);
+}
+
+async function getRealDockerStats(): Promise<Map<string, DockerContainerStat>> {
+  const now = Date.now();
+  if (now - cachedDockerStatsAt < 4_500 && cachedDockerStats.size > 0) {
+    return cachedDockerStats;
+  }
+  try {
+    const { stdout } = await execFileAsync(
+      'docker',
+      ['stats', '--no-stream', '--format', '{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}'],
+      { timeout: 3_500 },
+    );
+    const next = new Map<string, DockerContainerStat>();
+    for (const rawLine of stdout.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const [rawName, rawCpu, rawMem] = line.split('|');
+      if (!rawName) continue;
+      const shortName = rawName.replace(/^docker-/, '').replace(/-\d+$/, (m) =>
+        rawName.includes('scanner-worker') ? m : '',
+      );
+      const cpuPct = Number((rawCpu || '0').replace('%', '').trim()) || 0;
+      const usedPart = (rawMem || '').split('/')[0] || '0MiB';
+      const memoryMb = parseMemToMb(usedPart);
+      next.set(shortName, {
+        name: shortName,
+        cpuPct: Number(cpuPct.toFixed(1)),
+        memoryMb,
+        up: 1,
+      });
+    }
+    cachedDockerStats = next;
+    cachedDockerStatsAt = Date.now();
+  } catch {
+    // Keep last known stats if docker CLI is unavailable
+  }
+  return cachedDockerStats;
+}
+
 async function enrichSummaryWithExternalPrometheus(
   summary: ObservabilitySummary,
 ): Promise<ObservabilitySummary> {
-  if (!PROMETHEUS_URL) return summary;
-
-  try {
-    const queryProm = async (promql: string): Promise<Map<string, number>> => {
-      const url = `${PROMETHEUS_URL}/api/v1/query?query=${encodeURIComponent(promql)}`;
-      const resp = await fetch(url, { signal: AbortSignal.timeout(1500) });
-      if (!resp.ok) return new Map();
-      const json = (await resp.json()) as {
-        status?: string;
-        data?: { result?: Array<{ metric?: Record<string, string>; value?: [number, string] }> };
-      };
-      const out = new Map<string, number>();
-      for (const item of json.data?.result ?? []) {
-        const key = item.metric?.container || item.metric?.job || item.metric?.instance;
-        const val = Number(item.value?.[1]);
-        if (key && Number.isFinite(val)) {
-          out.set(key, val);
-        }
+  const [dockerStats, promResults] = await Promise.all([
+    getRealDockerStats(),
+    (async () => {
+      if (!PROMETHEUS_URL) return null;
+      try {
+        const queryProm = async (promql: string): Promise<Map<string, number>> => {
+          const url = `${PROMETHEUS_URL}/api/v1/query?query=${encodeURIComponent(promql)}`;
+          const resp = await fetch(url, { signal: AbortSignal.timeout(1500) });
+          if (!resp.ok) return new Map();
+          const json = (await resp.json()) as {
+            data?: { result?: Array<{ metric?: Record<string, string>; value?: [number, string] }> };
+          };
+          const out = new Map<string, number>();
+          for (const item of json.data?.result ?? []) {
+            const key = item.metric?.container || item.metric?.job || item.metric?.instance;
+            const val = Number(item.value?.[1]);
+            if (key && Number.isFinite(val)) out.set(key, val);
+          }
+          return out;
+        };
+        const [upMap, promUpMap] = await Promise.all([
+          queryProm('container_up'),
+          queryProm('up'),
+        ]);
+        return { upMap, promUpMap };
+      } catch {
+        return null;
       }
-      return out;
-    };
+    })(),
+  ]);
 
-    const [upMap, cpuMap, memMap] = await Promise.all([
-      queryProm('container_up'),
-      queryProm('container_cpu_usage_percent'),
-      queryProm('container_memory_usage_bytes / 1048576'),
-    ]);
+  const upMap = promResults?.upMap ?? new Map<string, number>();
+  const promUpMap = promResults?.promUpMap ?? new Map<string, number>();
 
-    if (upMap.size === 0 && cpuMap.size === 0 && memMap.size === 0) {
-      return summary;
-    }
+  const realWorkerStats = Array.from(dockerStats.values()).filter((d) =>
+    d.name.startsWith('scanner-worker'),
+  );
+  const nonWorkerContainers = summary.container_telemetry.containers.filter(
+    (c) => c.role !== 'worker',
+  );
+  const workerContainers: ContainerMetricStatus[] =
+    realWorkerStats.length > 0
+      ? realWorkerStats.map((d) => ({
+          name: d.name,
+          role: 'worker',
+          network: 'public_net + internal_net',
+          up: d.up,
+          cpu_pct: d.cpuPct,
+          memory_mb: d.memoryMb,
+          memory_limit_mb: 256,
+        }))
+      : summary.container_telemetry.containers.filter((c) => c.role === 'worker');
 
-    const updatedContainers = summary.container_telemetry.containers.map((c) => ({
-      ...c,
-      up: (upMap.has(c.name) ? (upMap.get(c.name)! >= 1 ? 1 : 0) : c.up) as 0 | 1,
-      cpu_pct: cpuMap.has(c.name) ? Number(cpuMap.get(c.name)!.toFixed(1)) : c.cpu_pct,
-      memory_mb: memMap.has(c.name) ? Math.round(memMap.get(c.name)!) : c.memory_mb,
-    }));
+  const updatedContainers = [...nonWorkerContainers, ...workerContainers].map((c) => {
+    const dockerMatch = dockerStats.get(c.name);
+    const promKey = c.name.startsWith('scanner-worker')
+      ? 'scanner-worker'
+      : c.name;
+
+    const isUp = dockerMatch
+      ? dockerMatch.up
+      : upMap.has(c.name)
+        ? upMap.get(c.name)! >= 1
+          ? 1
+          : 0
+        : promUpMap.has(promKey)
+          ? promUpMap.get(promKey)! >= 1
+            ? 1
+            : 0
+          : c.up;
 
     return {
-      ...summary,
-      container_telemetry: {
-        ...summary.container_telemetry,
-        source: 'prometheus_api',
-        containers: updatedContainers,
-      },
+      ...c,
+      up: isUp as 0 | 1,
+      cpu_pct: dockerMatch ? dockerMatch.cpuPct : c.cpu_pct,
+      memory_mb: dockerMatch ? dockerMatch.memoryMb : c.memory_mb,
     };
-  } catch {
-    return summary;
-  }
+  });
+
+  const activeScanCount = Array.from(scansStore.values()).filter(
+    (s) => s.status === 'PENDING' || s.status === 'RUNNING',
+  ).length;
+
+  const updatedWorkers: WorkerReplicaStatus[] =
+    realWorkerStats.length > 0
+      ? realWorkerStats.map((d, idx) => ({
+          id: d.name,
+          status: d.up === 1 ? 'up' : 'down',
+          jobs_processed: idx === 0 ? runtimeMetrics.scansCompleted : 0,
+          active_jobs: idx === 0 ? activeScanCount : 0,
+          cpu_pct: d.cpuPct,
+          memory_mb: d.memoryMb,
+        }))
+      : summary.workers;
+
+  const latestPoint = buildTelemetryPoint(updatedContainers);
+  const series =
+    summary.container_telemetry.series.length > 0
+      ? [...summary.container_telemetry.series.slice(0, -1), latestPoint]
+      : [latestPoint];
+
+  return {
+    ...summary,
+    workers: updatedWorkers,
+    container_telemetry: {
+      ...summary.container_telemetry,
+      source: promResults || dockerStats.size > 0 ? 'prometheus_api' : summary.container_telemetry.source,
+      containers: updatedContainers,
+      series,
+    },
+  };
 }
 
 function parsePositiveIntId(raw: string): number | null {
@@ -2939,7 +3324,7 @@ async function startServer(): Promise<void> {
     }
 
     const userId = req.dbUser?.id ?? null;
-    const maxLinks = normalizeMaxLinks(req.body?.max_links);
+    const maxLinks = normalizeMaxLinks(req.body?.max_links, userId !== null);
     const scanMode = normalizeScanMode(req.body?.scan_mode);
 
     purgeExpiredCache();
@@ -3023,6 +3408,14 @@ async function startServer(): Promise<void> {
       if (oldest) scansStore.delete(oldest);
     }
 
+    if (userId !== null) {
+      try {
+        await saveScanToDb(pendingRecord, userId, null);
+      } catch (dbErr) {
+        console.error('Could not persist pending scan to PostgreSQL:', dbErr);
+      }
+    }
+
     const enqueuedInRedis = await enqueueScanToRedis({
       job_id: jobId,
       target_url: validation.normalizedUrl,
@@ -3040,21 +3433,16 @@ async function startServer(): Promise<void> {
         `Cache MISS para ${validation.normalizedUrl} -> encolado en Redis Docker job_id=${jobId.slice(0, 8)}`,
       );
     } else {
-      jobQueue.push({
-        jobId,
-        targetUrl: validation.normalizedUrl,
-        isDemoSite: Boolean(validation.isDemoSite),
-        maxLinks,
-        scanMode,
-        userId,
-        monitorId: null,
-      });
+      scansStore.delete(jobId);
       pushLog(
-        'api-gateway',
-        'INFO',
-        `Cache MISS para ${validation.normalizedUrl} (modo=${scanMode}, límite=${maxLinks}) -> encolado local job_id=${jobId.slice(0, 8)}`,
+        'redis',
+        'ERROR',
+        `No se pudo encolar ${validation.normalizedUrl}: Redis / Docker workers no disponibles.`,
       );
-      setTimeout(() => processQueue(), 30);
+      res.status(503).json({
+        detail: 'Los contenedores Docker / Redis no están disponibles para procesar el escaneo.',
+      });
+      return;
     }
 
     res.status(202).json({
@@ -3071,8 +3459,15 @@ async function startServer(): Promise<void> {
   app.get('/api/scans', optionalAuth, async (req: AuthRequest, res) => {
     if (req.dbUser) {
       try {
-        const dbScans = await listScansForUser(req.dbUser.id, 30);
-        res.json({ scans: dbScans });
+        const dbScans = await listScansForUser(req.dbUser.id, 60);
+        const merged = dbScans.map((scan) => {
+          const live = scansStore.get(scan.job_id);
+          if (live && (live.status === 'PENDING' || live.status === 'RUNNING' || scan.status === 'PENDING' || scan.status === 'RUNNING')) {
+            return live;
+          }
+          return scan;
+        });
+        res.json({ scans: merged });
         return;
       } catch (error) {
         console.error('GET /api/scans DB fallback:', error);
@@ -3197,15 +3592,24 @@ async function startServer(): Promise<void> {
   // =========================================================================
   // OBSERVABILIDAD, PROMETHEUS Y WORKERS
   // =========================================================================
-  app.get('/health', (_req, res) => {
+  app.get('/health', async (_req, res) => {
+    const [postgresStatus, dockerStats] = await Promise.all([
+      checkPostgresHealth(),
+      getRealDockerStats(),
+    ]);
+    const realWorkers = Array.from(dockerStats.values()).filter((d) =>
+      d.name.startsWith('scanner-worker'),
+    );
+    const workersUp = realWorkers.length > 0 ? realWorkers.filter((w) => w.up === 1).length : 0;
+    const workersTotal = realWorkers.length;
     res.status(200).json({
       status: 'ok',
       dependencies: {
-        postgres: 'up',
-        redis: isRedisBridgeReady() ? 'up' : 'memory-fallback',
+        postgres: postgresStatus,
+        redis: isRedisBridgeReady() ? 'up' : 'down',
       },
-      workers_up: workers.filter((w) => w.status === 'up').length,
-      workers_total: workers.length,
+      workers_up: workersUp,
+      workers_total: workersTotal,
     });
   });
 
@@ -3319,9 +3723,16 @@ async function startServer(): Promise<void> {
     });
   }
 
+  const redisConnected = await initRedisBridge(applyExternalWorkerResult);
+  if (!redisConnected) {
+    console.error(
+      '[Error] Docker / Redis no está disponible (verifica REDIS_URL y que los contenedores estén activos). LinkPulse no puede iniciar sin Docker.',
+    );
+    process.exit(1);
+  }
+
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`LinkPulse server listening on http://0.0.0.0:${PORT}`);
-    void initRedisBridge(applyExternalWorkerResult);
     // Gentle 60s continuous monitoring scheduler (no eager startup probe)
     setInterval(() => {
       void runSchedulerTick();

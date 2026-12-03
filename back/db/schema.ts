@@ -2,6 +2,7 @@ import { relations } from 'drizzle-orm';
 import {
   boolean,
   doublePrecision,
+  index,
   integer,
   jsonb,
   pgTable,
@@ -68,7 +69,11 @@ export const monitors = pgTable('monitors', {
   nextAuditAt: timestamp('next_audit_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
-});
+}, (table) => [
+  index('idx_monitors_user_created').on(table.userId, table.createdAt),
+  index('idx_monitors_due_uptime').on(table.isPaused, table.nextCheckAt),
+  index('idx_monitors_due_audit').on(table.isPaused, table.nextAuditAt),
+]);
 
 export const scans = pgTable('scans', {
   id: serial('id').primaryKey(),
@@ -77,6 +82,7 @@ export const scans = pgTable('scans', {
   monitorId: integer('monitor_id').references(() => monitors.id, { onDelete: 'set null' }),
   targetUrl: text('target_url').notNull(),
   status: text('status').notNull(),
+  scanMode: text('scan_mode').notNull().default('quick'),
   source: text('source').notNull().default('worker'),
   cacheHit: boolean('cache_hit').notNull().default(false),
   workerId: text('worker_id'),
@@ -92,7 +98,10 @@ export const scans = pgTable('scans', {
   errorMessage: text('error_message'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   completedAt: timestamp('completed_at'),
-});
+}, (table) => [
+  index('idx_scans_user_created').on(table.userId, table.createdAt),
+  index('idx_scans_user_target_created').on(table.userId, table.targetUrl, table.createdAt),
+]);
 
 export const incidents = pgTable('incidents', {
   id: serial('id').primaryKey(),
@@ -109,7 +118,9 @@ export const incidents = pgTable('incidents', {
   telegramStatus: text('telegram_status').notNull().default('skipped'),
   telegramError: text('telegram_error'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+}, (table) => [
+  index('idx_incidents_user_created').on(table.userId, table.createdAt),
+]);
 
 export const telegramLinkCodes = pgTable('telegram_link_codes', {
   id: serial('id').primaryKey(),

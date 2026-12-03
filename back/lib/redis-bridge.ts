@@ -22,9 +22,9 @@ export function isRedisBridgeReady(): boolean {
 
 export async function initRedisBridge(
   onJobEvent: (jobId: string, payload: Partial<ScanRecord>) => Promise<void> | void,
-): Promise<void> {
+): Promise<boolean> {
   if (!REDIS_URL) {
-    return;
+    return false;
   }
 
   try {
@@ -71,9 +71,11 @@ export async function initRedisBridge(
         console.warn('[RedisBridge] Error procesando evento de worker:', err);
       }
     });
+    return true;
   } catch {
     redisReady = false;
-    console.log('[RedisBridge] Redis no disponible aún; usando cola/caché en memoria hasta que Docker esté activo.');
+    console.error('[RedisBridge] No se pudo conectar a Redis.');
+    return false;
   }
 }
 

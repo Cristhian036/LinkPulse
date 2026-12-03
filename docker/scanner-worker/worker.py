@@ -26,8 +26,8 @@ logger = logging.getLogger("linkpulse.worker")
 
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://linkpulse:linkpulse_secret@postgres:5432/linkpulse")
 REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
-CACHE_TTL_SECONDS = int(os.getenv("CACHE_TTL_SECONDS", "300"))
-MAX_LINKS_PER_SCAN = int(os.getenv("MAX_LINKS_PER_SCAN", "50"))
+CACHE_TTL_SECONDS = int(os.getenv("CACHE_TTL_SECONDS", "60"))
+MAX_LINKS_PER_SCAN = int(os.getenv("MAX_LINKS_PER_SCAN", "100"))
 CONCURRENCY_LIMIT = int(os.getenv("CONCURRENCY_LIMIT", "10"))
 LINK_TIMEOUT_SECONDS = float(os.getenv("LINK_TIMEOUT_SECONDS", "5.0"))
 METRICS_PORT = int(os.getenv("METRICS_PORT", "8001"))
@@ -73,7 +73,7 @@ SCAN_DURATION_SECONDS = Histogram(
 )
 
 
-def is_safe_link_url(url: str) -> bool:
+async def is_safe_link_url_async(url: str, dns_cache: dict[str, bool]) -> bool:
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return False
@@ -86,14 +86,23 @@ def is_safe_link_url(url: str) -> bool:
         ip_obj = ipaddress.ip_address(hostname)
         return not (ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_reserved)
     except ValueError:
+        if hostname in dns_cache:
+            return dns_cache[hostname]
         try:
-            infos = socket.getaddrinfo(hostname, parsed.port or (443 if parsed.scheme == "https" else 80), proto=socket.IPPROTO_TCP)
+            loop = asyncio.get_running_loop()
+            infos = await asyncio.wait_for(
+                loop.getaddrinfo(hostname, parsed.port or (443 if parsed.scheme == "https" else 80), proto=socket.IPPROTO_TCP),
+                timeout=2.0,
+            )
             for info in infos:
                 ip_obj = ipaddress.ip_address(info[4][0])
                 if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved:
+                    dns_cache[hostname] = False
                     return False
+            dns_cache[hostname] = True
             return True
-        except socket.gaierror:
+        except Exception:
+            dns_cache[hostname] = False
             return False
 
 
@@ -205,11 +214,12 @@ async def check_single_link(
     client: httpx.AsyncClient,
     semaphore: asyncio.Semaphore,
     item: dict[str, str],
+    dns_cache: dict[str, bool] | None = None,
 ) -> dict[str, Any]:
     url = item["url"]
     tag_type = item["tag_type"]
 
-    if not is_safe_link_url(url):
+    if not await is_safe_link_url_async(url, dns_cache if dns_cache is not None else {}):
         return {
             "url": url,
             "tag_type": tag_type,
@@ -222,16 +232,30 @@ async def check_single_link(
     async with semaphore:
         start = time.perf_counter()
         try:
-            resp = await client.get(url, follow_redirects=True, timeout=LINK_TIMEOUT_SECONDS)
-            elapsed_ms = int((time.perf_counter() - start) * 1000)
-            is_broken = resp.status_code >= 400
+            resp = await client.head(url, follow_redirects=True, timeout=LINK_TIMEOUT_SECONDS)
+            if resp.status_code in (400, 403, 405, 501):
+                start = time.perf_counter()
+                resp = await client.get(url, follow_redirects=True, timeout=LINK_TIMEOUT_SECONDS)
+            elapsed_ms = max(1, int((time.perf_counter() - start) * 1000))
+            is_restricted = resp.status_code in (401, 403, 429)
+            is_broken = resp.status_code >= 400 and not is_restricted
+            err_detail = None
+            if resp.status_code == 403:
+                err_detail = "Acceso restringido — posible control anti-bots/WAF (HTTP 403)"
+            elif resp.status_code == 401:
+                err_detail = "Requiere inicio de sesión o credenciales (HTTP 401)"
+            elif resp.status_code == 429:
+                err_detail = "Límite de solicitudes temporal (HTTP 429)"
+            elif is_broken:
+                err_detail = f"HTTP {resp.status_code}"
             return {
                 "url": url,
                 "tag_type": tag_type,
                 "status_code": resp.status_code,
                 "is_broken": is_broken,
+                "access_restricted": is_restricted,
                 "response_time_ms": elapsed_ms,
-                "error_detail": f"HTTP {resp.status_code}" if is_broken else None,
+                "error_detail": err_detail,
             }
         except httpx.TimeoutException:
             elapsed_ms = int((time.perf_counter() - start) * 1000)
@@ -423,6 +447,7 @@ async def run_scan(ctx: dict[str, Any], job_id: str, target_url: str) -> dict[st
                 "total_links": total_links,
                 "valid_links": valid_links,
                 "broken_links": broken_links,
+                "restricted_links": restricted_links,
                 "broken_ratio_pct": broken_ratio_pct,
                 "health_score": health_score,
                 "scan_duration_ms": duration_ms,
@@ -496,36 +521,178 @@ class WorkerSettings:
     job_timeout = 60
 
 
+async def prewarm_dns(urls: list[str]) -> None:
+    """Pre-resuelve hostnames únicos para calentar la caché DNS de Docker antes de medir latencias."""
+    loop = asyncio.get_running_loop()
+    hosts = {
+        (urlparse(u).hostname or "").lower()
+        for u in urls
+        if urlparse(u).hostname
+    }
+    sem = asyncio.Semaphore(16)
+
+    async def _resolve(host: str) -> None:
+        async with sem:
+            try:
+                await asyncio.wait_for(loop.getaddrinfo(host, None), timeout=1.5)
+            except Exception:
+                pass
+
+    if hosts:
+        await asyncio.gather(*(_resolve(h) for h in hosts))
+
+
 async def process_bridge_job(redis_client: aioredis.Redis, raw_payload: str) -> None:
     """Procesa un trabajo encolado en Redis por el gateway Node.js (v1) y publica el resultado."""
     payload = json.loads(raw_payload)
     job_id = str(payload["job_id"])
     target_url = str(payload["target_url"])
-    max_links = max(1, min(int(payload.get("max_links", MAX_LINKS_PER_SCAN)), 1000))
-    scan_mode = str(payload.get("scan_mode", "page"))
+    max_links = max(1, min(int(payload.get("max_links", MAX_LINKS_PER_SCAN)), 10000))
+    scan_mode = "deep" if str(payload.get("scan_mode", "quick")) == "deep" else "quick"
     cache_key = str(payload.get("cache_key") or build_cache_key(target_url))
     scan_start = time.perf_counter()
 
     logger.info("Worker %s [bridge] iniciando job_id=%s target=%s max_links=%d mode=%s", WORKER_ID, job_id, target_url, max_links, scan_mode)
-    await redis_client.setex(
-        f"linkpulse:job:{job_id}",
-        3600,
-        json.dumps({"job_id": job_id, "status": "RUNNING", "worker_id": WORKER_ID}),
-    )
+
+    timeline: list[dict[str, Any]] = []
+    recent_links: list[dict[str, Any]] = []
+    last_publish_at = 0.0
+
+    async def publish_progress(
+        phase: str,
+        processed: int,
+        total: int,
+        valid: int,
+        broken: int,
+        restricted: int,
+        avg_latency_ms: int,
+        force: bool = False,
+    ) -> None:
+        nonlocal last_publish_at
+        now = time.perf_counter()
+        if not force and (now - last_publish_at) < 0.25:
+            return
+        last_publish_at = now
+        elapsed_ms = max(0, int((now - scan_start) * 1000))
+        percent = 100 if phase == "completed" else (min(99, round((processed / total) * 100)) if total > 0 else (8 if phase == "discovering" else 2))
+        prog_payload = {
+            "job_id": job_id,
+            "status": "RUNNING",
+            "worker_id": WORKER_ID,
+            "progress": {
+                "phase": phase,
+                "processed_links": processed,
+                "total_links": total,
+                "valid_links": valid,
+                "broken_links": broken,
+                "restricted_links": restricted,
+                "percent": percent,
+                "elapsed_ms": elapsed_ms,
+                "avg_latency_ms": avg_latency_ms,
+                "recent_links": list(recent_links),
+                "timeline": list(timeline),
+            },
+        }
+        await redis_client.setex(f"linkpulse:job:{job_id}", 3600, json.dumps(prog_payload))
+        await redis_client.publish("linkpulse:events", job_id)
+
+    await publish_progress("fetching", 0, 0, 0, 0, 0, 0, force=True)
 
     try:
         async with httpx.AsyncClient(
             headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"},
             follow_redirects=True,
             timeout=LINK_TIMEOUT_SECONDS,
+            limits=httpx.Limits(max_connections=40, max_keepalive_connections=25, keepalive_expiry=60.0),
+            transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0"),
         ) as client:
             main_resp = await client.get(target_url)
             main_html = main_resp.text if "html" in main_resp.headers.get("content-type", "").lower() else ""
             sec_headers = {h: main_resp.headers.get(h) for h in SECURITY_HEADER_NAMES}
 
             extracted = extract_links(main_html, str(main_resp.url), max_links)
-            semaphore = asyncio.Semaphore(CONCURRENCY_LIMIT)
-            link_tasks = [check_single_link(client, semaphore, item) for item in extracted]
+            total_to_check = len(extracted)
+            await publish_progress("discovering", 0, total_to_check, 0, 0, 0, 0, force=True)
+            await prewarm_dns([item["url"] for item in extracted])
+
+            global_sem = asyncio.Semaphore(6 if scan_mode == "deep" else min(CONCURRENCY_LIMIT, 12))
+            host_sems: dict[str, asyncio.Semaphore] = {}
+            dns_cache: dict[str, bool] = {}
+            processed_count = 0
+            valid_count = 0
+            broken_count = 0
+            restricted_count = 0
+            latency_sum = 0
+            measured_count = 0
+            lock = asyncio.Lock()
+
+            async def check_and_track(item: dict[str, str]) -> dict[str, Any]:
+                nonlocal processed_count, valid_count, broken_count, restricted_count, latency_sum, measured_count
+                if scan_mode == "deep":
+                    host = (urlparse(item["url"]).hostname or "unknown").lower()
+                    if host not in host_sems:
+                        host_sems[host] = asyncio.Semaphore(1)
+                    async with host_sems[host]:
+                        res = await check_single_link(client, global_sem, item, dns_cache)
+                else:
+                    res = await check_single_link(client, global_sem, item, dns_cache)
+
+                async with lock:
+                    processed_count += 1
+                    if res.get("access_restricted"):
+                        restricted_count += 1
+                        pt_status = "restricted"
+                    elif res["is_broken"]:
+                        broken_count += 1
+                        pt_status = "broken"
+                    elif res["response_time_ms"] >= 1000:
+                        valid_count += 1
+                        pt_status = "slow"
+                    else:
+                        valid_count += 1
+                        pt_status = "ok"
+
+                    if res["response_time_ms"] > 0:
+                        latency_sum += res["response_time_ms"]
+                        measured_count += 1
+
+                    recent_links.insert(0, {
+                        "url": res["url"],
+                        "status_code": res["status_code"],
+                        "is_broken": res["is_broken"],
+                        "access_restricted": res.get("access_restricted", False),
+                        "response_time_ms": res["response_time_ms"],
+                    })
+                    if len(recent_links) > 5:
+                        recent_links.pop()
+
+                    timeline.append({
+                        "elapsed_ms": int((time.perf_counter() - scan_start) * 1000),
+                        "processed": processed_count,
+                        "valid": valid_count,
+                        "broken": broken_count,
+                        "restricted": restricted_count,
+                        "latency_ms": res["response_time_ms"],
+                        "status": pt_status,
+                        "label": f"#{processed_count}",
+                    })
+                    if len(timeline) > 45:
+                        timeline.pop(0)
+
+                    avg_ms = round(latency_sum / measured_count) if measured_count > 0 else 0
+                    await publish_progress(
+                        "verifying",
+                        processed_count,
+                        total_to_check,
+                        valid_count,
+                        broken_count,
+                        restricted_count,
+                        avg_ms,
+                        force=(processed_count == total_to_check),
+                    )
+                return res
+
+            link_tasks = [check_and_track(item) for item in extracted]
             ssl_task = asyncio.to_thread(inspect_ssl_certificate_sync, target_url)
 
             link_results, ssl_info = await asyncio.gather(
@@ -536,7 +703,8 @@ async def process_bridge_job(redis_client: aioredis.Redis, raw_payload: str) -> 
         broken_ratio_pct, health_score = compute_scores(link_results, ssl_info, sec_headers)
         total_links = len(link_results)
         broken_links = sum(1 for r in link_results if r["is_broken"])
-        valid_links = total_links - broken_links
+        restricted_links = sum(1 for r in link_results if r.get("access_restricted"))
+        valid_links = total_links - broken_links - restricted_links
         duration_sec = time.perf_counter() - scan_start
         duration_ms = int(duration_sec * 1000)
         completed_at = datetime.datetime.now(tz=datetime.timezone.utc)
@@ -561,6 +729,7 @@ async def process_bridge_job(redis_client: aioredis.Redis, raw_payload: str) -> 
                 "total_links": total_links,
                 "valid_links": valid_links,
                 "broken_links": broken_links,
+                "restricted_links": restricted_links,
                 "broken_ratio_pct": broken_ratio_pct,
                 "health_score": health_score,
                 "scan_duration_ms": duration_ms,

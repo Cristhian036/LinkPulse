@@ -239,7 +239,8 @@ export function ProfileView({ theme, onSetTheme, onNavigateTab, onOpenAuth }: Pr
     : 0;
 
   const memberSince = account?.created_at
-    ? new Date(account.created_at).toLocaleDateString('es-ES', {
+    ? new Date(account.created_at).toLocaleDateString('es-PE', {
+        timeZone: 'America/Lima',
         day: '2-digit',
         month: 'long',
         year: 'numeric',
@@ -247,12 +248,14 @@ export function ProfileView({ theme, onSetTheme, onNavigateTab, onOpenAuth }: Pr
     : 'Reciente';
 
   const lastDigestText = account?.last_digest_sent_at
-    ? new Date(account.last_digest_sent_at).toLocaleString('es-ES', {
+    ? new Date(account.last_digest_sent_at).toLocaleString('es-PE', {
+        timeZone: 'America/Lima',
         day: '2-digit',
         month: '2-digit',
         year: 'numeric',
         hour: '2-digit',
         minute: '2-digit',
+        hour12: false,
       })
     : 'Sin envíos registrados';
 
@@ -326,7 +329,7 @@ export function ProfileView({ theme, onSetTheme, onNavigateTab, onOpenAuth }: Pr
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => onNavigateTab('telegram')}
@@ -388,8 +391,8 @@ export function ProfileView({ theme, onSetTheme, onNavigateTab, onOpenAuth }: Pr
       )}
 
       {/* Account Activity KPI Strip */}
-      <section className="surface-panel rounded-lg grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-zinc-200 dark:divide-zinc-800 overflow-hidden">
-        <div className="p-4 space-y-1">
+      <section className="surface-panel rounded-lg grid grid-cols-2 lg:grid-cols-4 gap-px bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
+        <div className="p-4 bg-white dark:bg-[#111114] space-y-1">
           <span className="text-xs text-zinc-500 dark:text-zinc-400">Sitios monitoreados</span>
           <div className="text-2xl font-mono font-bold tabular-nums text-zinc-900 dark:text-zinc-100">
             {stats?.monitors_total ?? 0}
@@ -399,7 +402,7 @@ export function ProfileView({ theme, onSetTheme, onNavigateTab, onOpenAuth }: Pr
           </div>
         </div>
 
-        <div className="p-4 space-y-1">
+        <div className="p-4 bg-white dark:bg-[#111114] space-y-1">
           <span className="text-xs text-zinc-500 dark:text-zinc-400">Auditorías guardadas</span>
           <div className="text-2xl font-mono font-bold tabular-nums text-zinc-900 dark:text-zinc-100">
             {stats?.scans_total ?? 0}
@@ -409,7 +412,7 @@ export function ProfileView({ theme, onSetTheme, onNavigateTab, onOpenAuth }: Pr
           </div>
         </div>
 
-        <div className="p-4 space-y-1">
+        <div className="p-4 bg-white dark:bg-[#111114] space-y-1">
           <span className="text-xs text-zinc-500 dark:text-zinc-400">Alertas enviadas</span>
           <div className="text-2xl font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
             {stats?.telegram_sent_total ?? 0}
@@ -419,7 +422,7 @@ export function ProfileView({ theme, onSetTheme, onNavigateTab, onOpenAuth }: Pr
           </div>
         </div>
 
-        <div className="p-4 space-y-1">
+        <div className="p-4 bg-white dark:bg-[#111114] space-y-1">
           <span className="text-xs text-zinc-500 dark:text-zinc-400">Canal Telegram</span>
           <div
             className={`text-lg font-mono font-bold truncate pt-1 ${
@@ -568,7 +571,7 @@ export function ProfileView({ theme, onSetTheme, onNavigateTab, onOpenAuth }: Pr
 
           <ul className="divide-y divide-zinc-200/80 dark:divide-zinc-800/80 text-xs">
             {setupChecklist.map((item) => (
-              <li key={item.id} className="py-3 first:pt-1 last:pb-0 flex items-start justify-between gap-3">
+              <li key={item.id} className="py-3 first:pt-1 last:pb-0 flex flex-col sm:flex-row sm:items-start justify-between gap-2 sm:gap-3">
                 <div className="flex items-start gap-2.5 min-w-0">
                   {item.done ? (
                     <CheckCircle2

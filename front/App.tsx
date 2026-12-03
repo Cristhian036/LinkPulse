@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AuditsListView } from './components/AuditsListView';
 import { AuthView, type AuthViewMode } from './components/AuthView';
 import { HomeView } from './components/HomeView';
 import { MonitorsView } from './components/MonitorsView';
@@ -31,8 +32,8 @@ export default function App() {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const [urlInput, setUrlInput] = useState('');
-  const [maxLinks, setMaxLinks] = useState<ScanLinkLimitOption>(50);
-  const [scanMode, setScanMode] = useState<ScanMode>('quick');
+  const [maxLinks, setMaxLinks] = useState<ScanLinkLimitOption>(100);
+  const [scanMode, setScanMode] = useState<ScanMode>('deep');
   const [monitorPrefillUrl, setMonitorPrefillUrl] = useState<string | null>(null);
   const [currentScan, setCurrentScan] = useState<ScanRecord | null>(null);
   const [history, setHistory] = useState<ScanRecord[]>([]);
@@ -64,9 +65,22 @@ export default function App() {
   }, [authorizedFetch]);
 
   useEffect(() => {
+    setMaxLinks(user ? 10000 : 100);
+  }, [user]);
+
+  useEffect(() => {
     void refreshHistory();
     return () => stopPolling();
   }, [refreshHistory, stopPolling, user?.uid]);
+
+  useEffect(() => {
+    const hasActive = history.some((s) => s.status === 'PENDING' || s.status === 'RUNNING');
+    if (!hasActive) return;
+    const timer = window.setInterval(() => {
+      void refreshHistory();
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [history, refreshHistory]);
 
   useEffect(() => {
     if (user && (activeTab === 'login' || activeTab === 'register')) {
@@ -98,12 +112,14 @@ export default function App() {
       if (e.key === '1') {
         setActiveTab('scanner');
       } else if (e.key === '2') {
-        setActiveTab('monitors');
+        setActiveTab('audits');
       } else if (e.key === '3') {
-        setActiveTab('telegram');
+        setActiveTab('monitors');
       } else if (e.key === '4') {
-        setActiveTab('observability');
+        setActiveTab('telegram');
       } else if (e.key === '5') {
+        setActiveTab('observability');
+      } else if (e.key === '6') {
         setActiveTab('profile');
       }
     };
@@ -145,18 +161,13 @@ export default function App() {
       void checkOnce();
       pollTimerRef.current = window.setInterval(() => {
         void checkOnce();
-      }, 1000);
+      }, 600);
     },
     [authorizedFetch, refreshHistory, stopPolling],
   );
 
   const handleScanModeChange = useCallback((nextMode: ScanMode) => {
     setScanMode(nextMode);
-    if (nextMode === 'deep') {
-      setMaxLinks((prev) => (prev < 1000 ? 1000 : prev));
-    } else {
-      setMaxLinks((prev) => (prev === 1000 ? 50 : prev));
-    }
   }, []);
 
   const handleSubmitScan = useCallback(
@@ -244,8 +255,11 @@ export default function App() {
       setCurrentScan(scan);
       setShowHome(false);
       setActiveTab('scanner');
+      if (scan.status === 'PENDING' || scan.status === 'RUNNING') {
+        startPolling(scan.job_id);
+      }
     },
-    [stopPolling],
+    [startPolling, stopPolling],
   );
 
   const handleStartScanFromHome = useCallback(
@@ -392,6 +406,29 @@ export default function App() {
               isPolling={isPolling}
               errorMsg={errorMsg}
               preflightDiagnostic={preflightDiagnostic}
+              isDark={isDark}
+            />
+          )}
+
+          {activeTab === 'audits' && (
+            <AuditsListView
+              history={history}
+              activeJobId={currentScan?.job_id ?? null}
+              onRefresh={() => void refreshHistory()}
+              onGoToScanner={() => setActiveTab('scanner')}
+              onGoToMonitors={() => setActiveTab('monitors')}
+              onMonitorUrl={handleMonitorUrlFromScanner}
+              onSendScanToTelegram={handleSendScanToTelegram}
+              onDownloadCsv={handleDownloadCsv}
+              onSubmitScan={(url, overrideLimit, overrideMode) =>
+                void handleSubmitScan(url, overrideLimit, overrideMode)
+              }
+              maxLinks={maxLinks}
+              onMaxLinksChange={setMaxLinks}
+              scanMode={scanMode}
+              onScanModeChange={handleScanModeChange}
+              isSubmitting={isSubmitting}
+              isPolling={isPolling}
               isDark={isDark}
             />
           )}

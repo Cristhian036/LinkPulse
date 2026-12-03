@@ -29,9 +29,42 @@ export interface SecurityHeadersResult {
   'X-Content-Type-Options': string | null;
 }
 
-export type ScanLinkLimitOption = 50 | 150 | 300 | 1000;
+export type ScanLinkLimitOption = 50 | 100 | 150 | 300 | 1000 | 2500 | 10000;
 
 export type ScanMode = 'quick' | 'deep';
+
+export interface ScanProgressPoint {
+  elapsed_ms: number;
+  processed: number;
+  valid: number;
+  broken: number;
+  restricted: number;
+  latency_ms?: number;
+  status?: 'ok' | 'slow' | 'broken' | 'restricted';
+  label?: string;
+}
+
+export interface ScanProgressRecentLink {
+  url: string;
+  status_code: number | null;
+  is_broken: boolean;
+  access_restricted?: boolean;
+  response_time_ms: number;
+}
+
+export interface ScanProgress {
+  phase: 'fetching' | 'discovering' | 'verifying' | 'completed';
+  processed_links: number;
+  total_links: number;
+  valid_links: number;
+  broken_links: number;
+  restricted_links: number;
+  percent: number;
+  elapsed_ms: number;
+  avg_latency_ms?: number;
+  recent_links?: ScanProgressRecentLink[];
+  timeline: ScanProgressPoint[];
+}
 
 export interface ScanMetrics {
   total_links: number;
@@ -84,6 +117,7 @@ export interface ScanRecord {
   links: LinkCheckResult[];
   error_message: string | null;
   diagnostic?: ScanDiagnostic | null;
+  progress?: ScanProgress | null;
   created_at: string;
   completed_at: string | null;
 }

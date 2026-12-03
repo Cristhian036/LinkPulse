@@ -136,13 +136,17 @@ export function ScanHistoryCharts({
     return [currentScan, ...history];
   }, [history, currentScan]);
 
+  const activeMode = currentScan?.metrics?.scan_mode ?? 'quick';
+
   const targetCompletedHistory = useMemo(() => {
     if (!activeTargetKey) return [];
     return mergedHistory.filter(
       (item) =>
-        item.status === 'COMPLETED' && normalizeTargetKey(item.target_url) === activeTargetKey,
+        item.status === 'COMPLETED' &&
+        normalizeTargetKey(item.target_url) === activeTargetKey &&
+        (item.metrics?.scan_mode ?? 'quick') === activeMode,
     );
-  }, [mergedHistory, activeTargetKey]);
+  }, [mergedHistory, activeTargetKey, activeMode]);
 
   const chartData = useMemo(
     () => buildScanHistoryChartData(targetCompletedHistory, 12),
@@ -184,7 +188,7 @@ export function ScanHistoryCharts({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-            Historial de ejecuciones ({chartData.length})
+            Historial en modo {activeMode === 'deep' ? 'profundo' : 'rápido'} ({chartData.length})
           </h2>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
             Evolución de{' '}
@@ -193,7 +197,7 @@ export function ScanHistoryCharts({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0">
           <span>Salud media: {avgHealth}/100</span>
           <span aria-hidden="true">·</span>
           <span>Rotos acumulados: {totalBroken}</span>
@@ -204,7 +208,7 @@ export function ScanHistoryCharts({
       <div className="surface-panel rounded-lg grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-zinc-200 dark:divide-zinc-800 overflow-hidden">
         {/* Gráfico 1: Índice de Salud */}
         <div className="p-5 space-y-4">
-          <div className="flex items-start justify-between gap-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                 Evolución del Índice de Salud
@@ -279,7 +283,7 @@ export function ScanHistoryCharts({
 
         {/* Gráfico 2: Enlaces Rotos */}
         <div className="p-5 space-y-4">
-          <div className="flex items-start justify-between gap-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                 Enlaces Rotos por Ejecución

@@ -143,7 +143,8 @@ test('computeP95 and formatPrometheusMetrics expose required LinkPulse metrics',
 
   assert.ok(prom.includes('linkpulse_scans_total{status="completed"} 3'));
   assert.ok(prom.includes('linkpulse_cache_hits_total 2'));
-  assert.ok(prom.includes('linkpulse_broken_links_ratio_percent{target="http://demo-site/"} 45.45'));
+  assert.ok(prom.includes('linkpulse_broken_links_ratio_percent 45.45'));
+  assert.ok(!prom.includes('http://demo-site/'));
   assert.ok(prom.includes('up{job="scanner-worker",instance="scanner-worker-2:8001"} 0'));
 });
 

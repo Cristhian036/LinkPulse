@@ -4,7 +4,7 @@ groups:
   - orgId: 1
     name: linkpulse-critical-alerts
     folder: LinkPulse
-    interval: 15s
+    interval: 20s
     rules:
       - uid: linkpulse_service_down
         title: "LinkPulse — Caída de Servicio (up == 0)"

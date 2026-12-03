@@ -26,13 +26,13 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-linkpulse}:${POSTGRES_PASSWORD:-linkpulse_secret}@postgres:5432/${POSTGRES_DB:-linkpulse}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${SQL_USER:-postgres}:${SQL_PASSWORD:-root}@host.docker.internal:5432/${SQL_DB_NAME:-linkpulse}}
       REDIS_URL: redis://redis:6379/0
-      CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-300}
+      CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-60}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
     networks:
@@ -51,17 +51,17 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-linkpulse}:${POSTGRES_PASSWORD:-linkpulse_secret}@postgres:5432/${POSTGRES_DB:-linkpulse}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${SQL_USER:-postgres}:${SQL_PASSWORD:-root}@host.docker.internal:5432/${SQL_DB_NAME:-linkpulse}}
       REDIS_URL: redis://redis:6379/0
-      CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-300}
-      MAX_LINKS_PER_SCAN: ${MAX_LINKS_PER_SCAN:-50}
-      CONCURRENCY_LIMIT: ${CONCURRENCY_LIMIT:-10}
+      CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-60}
+      MAX_LINKS_PER_SCAN: ${MAX_LINKS_PER_SCAN:-100}
+      CONCURRENCY_LIMIT: ${CONCURRENCY_LIMIT:-20}
       LINK_TIMEOUT_SECONDS: ${LINK_TIMEOUT_SECONDS:-5.0}
       METRICS_PORT: "8001"
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
     networks:
@@ -83,6 +83,7 @@ services:
     volumes:
       - redis_data:/data
     networks:
+      - public_net
       - internal_net
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -90,27 +91,8 @@ services:
       timeout: 3s
       retries: 5
 
-  postgres:
-    image: postgres:16-alpine
-    restart: unless-stopped
-    ports:
-      - "5432:5432"
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-linkpulse}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-linkpulse_secret}
-      POSTGRES_DB: ${POSTGRES_DB:-linkpulse}
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
-    networks:
-      - internal_net
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-linkpulse} -d ${POSTGRES_DB:-linkpulse}"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
   demo-site:
+    profiles: ["demo"]
     image: nginx:1.27-alpine
     restart: unless-stopped
     volumes:
@@ -209,7 +191,6 @@ networks:
     internal: true
 
 volumes:
-  postgres_data:
   redis_data:
   prometheus_data:
   grafana_data:

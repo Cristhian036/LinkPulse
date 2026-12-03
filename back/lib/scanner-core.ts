@@ -185,7 +185,7 @@ function extractEmbeddedJsonUrls(html: string, baseUrl: string): string[] {
 export function extractLinksWithStats(
   html: string,
   baseUrl: string,
-  maxLinks = 50,
+  maxLinks = 100,
   includeExtendedAssets = false,
 ): {
   links: Array<{ url: string; tag_type: LinkTagType }>;
@@ -370,7 +370,7 @@ export function extractSitemapEntries(
 export function extractLinksFromHtml(
   html: string,
   baseUrl: string,
-  maxLinks = 50,
+  maxLinks = 100,
 ): Array<{ url: string; tag_type: LinkTagType }> {
   return extractLinksWithStats(html, baseUrl, maxLinks).links;
 }
@@ -509,11 +509,22 @@ export function buildScanHistoryChartData(
     }
 
     const tsSource = scan.completed_at || scan.created_at;
-    const timePart = tsSource && tsSource.length >= 19 ? tsSource.slice(11, 19) : `#${idx + 1}`;
+    let timePart = `#${idx + 1}`;
+    if (tsSource) {
+      const parsedDate = new Date(tsSource);
+      if (!Number.isNaN(parsedDate.getTime())) {
+        timePart = parsedDate.toLocaleTimeString('es-PE', {
+          timeZone: 'America/Lima',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        });
+      }
+    }
 
     return {
       index: idx + 1,
-      label: `#${idx + 1} · ${timePart.slice(0, 5)}`,
+      label: `#${idx + 1} · ${timePart}`,
       shortHost,
       targetUrl: scan.target_url,
       healthScore: scan.metrics.health_score,
@@ -742,24 +753,42 @@ export function formatPrometheusMetrics(snapshot: PrometheusStateSnapshot): stri
   lines.push('# TYPE linkpulse_cache_misses_total counter');
   lines.push(`linkpulse_cache_misses_total ${snapshot.cacheMissesTotal}`);
 
-  lines.push('# HELP linkpulse_broken_links_ratio_percent Porcentaje de enlaces rotos del último escaneo');
+  const targetMetrics = Array.from(snapshot.latestByTarget.values());
+  const avgBrokenRatio =
+    targetMetrics.length > 0
+      ? Number(
+          (
+            targetMetrics.reduce((acc, data) => acc + data.brokenRatioPct, 0) / targetMetrics.length
+          ).toFixed(2),
+        )
+      : null;
+  const avgHealthScore =
+    targetMetrics.length > 0
+      ? Math.round(
+          targetMetrics.reduce((acc, data) => acc + data.healthScore, 0) / targetMetrics.length,
+        )
+      : null;
+  const sslValues = targetMetrics
+    .map((d) => d.sslDaysRemaining)
+    .filter((v): v is number => v !== null);
+  const minSslDays = sslValues.length > 0 ? Math.min(...sslValues) : null;
+
+  lines.push('# HELP linkpulse_broken_links_ratio_percent Porcentaje promedio de enlaces rotos en escaneos recientes');
   lines.push('# TYPE linkpulse_broken_links_ratio_percent gauge');
-  for (const [target, data] of snapshot.latestByTarget.entries()) {
-    lines.push(`linkpulse_broken_links_ratio_percent{target="${escapePromLabel(target)}"} ${data.brokenRatioPct}`);
+  if (avgBrokenRatio !== null) {
+    lines.push(`linkpulse_broken_links_ratio_percent ${avgBrokenRatio}`);
   }
 
-  lines.push('# HELP linkpulse_web_health_score Índice de salud web (0-100) del último escaneo');
+  lines.push('# HELP linkpulse_web_health_score Índice promedio de salud web (0-100) en escaneos recientes');
   lines.push('# TYPE linkpulse_web_health_score gauge');
-  for (const [target, data] of snapshot.latestByTarget.entries()) {
-    lines.push(`linkpulse_web_health_score{target="${escapePromLabel(target)}"} ${data.healthScore}`);
+  if (avgHealthScore !== null) {
+    lines.push(`linkpulse_web_health_score ${avgHealthScore}`);
   }
 
-  lines.push('# HELP linkpulse_ssl_days_remaining Días restantes de vigencia del certificado SSL/TLS');
+  lines.push('# HELP linkpulse_ssl_days_remaining Mínimo de días restantes de vigencia del certificado SSL/TLS');
   lines.push('# TYPE linkpulse_ssl_days_remaining gauge');
-  for (const [target, data] of snapshot.latestByTarget.entries()) {
-    if (data.sslDaysRemaining !== null) {
-      lines.push(`linkpulse_ssl_days_remaining{target="${escapePromLabel(target)}"} ${data.sslDaysRemaining}`);
-    }
+  if (minSslDays !== null) {
+    lines.push(`linkpulse_ssl_days_remaining ${minSslDays}`);
   }
 
   const buckets = [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0];
@@ -774,7 +803,7 @@ export function formatPrometheusMetrics(snapshot: PrometheusStateSnapshot): stri
   lines.push(`linkpulse_scan_duration_seconds_sum ${sumDuration.toFixed(4)}`);
   lines.push(`linkpulse_scan_duration_seconds_count ${snapshot.durationsSeconds.length}`);
 
-  lines.push('# HELP redis_db_keys Claves activas en Redis (cola ARQ + caché TTL 5m)');
+  lines.push('# HELP redis_db_keys Claves activas en Redis (cola ARQ + caché TTL 1m)');
   lines.push('# TYPE redis_db_keys gauge');
   lines.push(`redis_db_keys{db="db0"} ${snapshot.queueDepth + snapshot.cacheKeys}`);
 

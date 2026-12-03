@@ -73,4 +73,39 @@ export const createPool = (): Pool => {
 
 const pool = createPool();
 
+export type PostgresHealthStatus = 'up' | 'down' | 'not-configured';
+
+let lastPgCheckAt = 0;
+let lastPgStatus: PostgresHealthStatus | null = null;
+
+export async function checkPostgresHealth(force = false): Promise<PostgresHealthStatus> {
+  if (!process.env.SQL_HOST) {
+    lastPgStatus = 'not-configured';
+    lastPgCheckAt = Date.now();
+    return 'not-configured';
+  }
+
+  const now = Date.now();
+  if (!force && lastPgStatus !== null && now - lastPgCheckAt < 5_000) {
+    return lastPgStatus;
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      pool.query('SELECT 1'),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('PostgreSQL healthcheck timeout')), 1_200);
+      }),
+    ]);
+    lastPgStatus = 'up';
+  } catch {
+    lastPgStatus = 'down';
+  } finally {
+    if (timer) clearTimeout(timer);
+    lastPgCheckAt = Date.now();
+  }
+  return lastPgStatus;
+}
+
 export const db = drizzle(pool, { schema });
