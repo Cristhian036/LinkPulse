@@ -35,9 +35,9 @@ export const users = pgTable('users', {
   alertDigest: boolean('alert_digest').notNull().default(true),
   alertWorkerDown: boolean('alert_worker_down').notNull().default(true),
   digestIntervalHours: integer('digest_interval_hours').notNull().default(24),
-  lastDigestSentAt: timestamp('last_digest_sent_at'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  lastDigestSentAt: timestamp('last_digest_sent_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const monitors = pgTable('monitors', {
@@ -61,14 +61,14 @@ export const monitors = pgTable('monitors', {
   lastBrokenLinks: integer('last_broken_links'),
   lastSslDays: integer('last_ssl_days'),
   lastError: text('last_error'),
-  downSince: timestamp('down_since'),
-  lastAlertSentAt: timestamp('last_alert_sent_at'),
-  lastCheckedAt: timestamp('last_checked_at'),
-  nextCheckAt: timestamp('next_check_at'),
-  lastAuditedAt: timestamp('last_audited_at'),
-  nextAuditAt: timestamp('next_audit_at'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  downSince: timestamp('down_since', { withTimezone: true }),
+  lastAlertSentAt: timestamp('last_alert_sent_at', { withTimezone: true }),
+  lastCheckedAt: timestamp('last_checked_at', { withTimezone: true }),
+  nextCheckAt: timestamp('next_check_at', { withTimezone: true }),
+  lastAuditedAt: timestamp('last_audited_at', { withTimezone: true }),
+  nextAuditAt: timestamp('next_audit_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 }, (table) => [
   index('idx_monitors_user_created').on(table.userId, table.createdAt),
   index('idx_monitors_due_uptime').on(table.isPaused, table.nextCheckAt),
@@ -96,8 +96,8 @@ export const scans = pgTable('scans', {
   ssl: jsonb('ssl').$type<SslCheckResult | null>(),
   links: jsonb('links').$type<LinkCheckResult[]>().notNull(),
   errorMessage: text('error_message'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  completedAt: timestamp('completed_at'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
 }, (table) => [
   index('idx_scans_user_created').on(table.userId, table.createdAt),
   index('idx_scans_user_target_created').on(table.userId, table.targetUrl, table.createdAt),
@@ -117,7 +117,7 @@ export const incidents = pgTable('incidents', {
   downtimeSeconds: integer('downtime_seconds'),
   telegramStatus: text('telegram_status').notNull().default('skipped'),
   telegramError: text('telegram_error'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 }, (table) => [
   index('idx_incidents_user_created').on(table.userId, table.createdAt),
 ]);
@@ -128,9 +128,9 @@ export const telegramLinkCodes = pgTable('telegram_link_codes', {
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
   code: text('code').notNull().unique(),
-  expiresAt: timestamp('expires_at').notNull(),
-  usedAt: timestamp('used_at'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  usedAt: timestamp('used_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const usersRelations = relations(users, ({ many }) => ({

@@ -37,6 +37,32 @@ type IncidentFilter = 'all' | 'critical' | 'sent' | 'failed';
 const UPTIME_OPTIONS = [1, 5, 10, 15];
 const AUDIT_OPTIONS = [1, 6, 12, 24];
 
+function formatPeruDateTime(iso: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${d.toLocaleString('es-PE', {
+    timeZone: 'America/Lima',
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })} PET`;
+}
+
+function formatPeruClock(iso: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${d.toLocaleTimeString('es-PE', {
+    timeZone: 'America/Lima',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })} PET`;
+}
+
 function formatRelativeTime(iso: string | null): string {
   if (!iso) return 'Pendiente';
   const diffSec = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
@@ -49,7 +75,7 @@ function formatRelativeTime(iso: string | null): string {
   if (diffSec < 60) return `hace ${diffSec}s`;
   if (diffSec < 3600) return `hace ${Math.floor(diffSec / 60)}m`;
   if (diffSec < 86400) return `hace ${Math.floor(diffSec / 3600)}h`;
-  return new Date(iso).toLocaleDateString('es-PE', { timeZone: 'America/Lima', day: '2-digit', month: 'short' });
+  return formatPeruDateTime(iso) || 'Pendiente';
 }
 
 function formatDowntime(seconds: number | null): string | null {
@@ -920,7 +946,8 @@ export function MonitorsView({
                                 : 'PENDIENTE'}
                       </span>
                       <div className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
-                        {m.last_http_status ? `HTTP ${m.last_http_status}` : formatRelativeTime(m.last_checked_at)}
+                        {m.last_http_status ? `HTTP ${m.last_http_status}` : 'Pendiente'}
+                        {formatPeruClock(m.last_checked_at) ? ` · ${formatPeruClock(m.last_checked_at)}` : ''}
                       </div>
                     </div>
                   </div>
@@ -1145,7 +1172,8 @@ export function MonitorsView({
                                 : 'PENDIENTE'}
                       </span>
                       <div className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums mt-0.5">
-                        {m.last_http_status ? `HTTP ${m.last_http_status}` : formatRelativeTime(m.last_checked_at)}
+                        {m.last_http_status ? `HTTP ${m.last_http_status}` : 'Pendiente'}
+                        {formatPeruClock(m.last_checked_at) ? ` · ${formatPeruClock(m.last_checked_at)}` : ''}
                       </div>
                     </td>
 
@@ -1169,8 +1197,14 @@ export function MonitorsView({
                     </td>
 
                     <td className="py-3.5 px-3 tabular-nums whitespace-nowrap text-[11px] text-zinc-600 dark:text-zinc-400">
-                      <div>Uptime: cada {m.uptime_interval_min} min</div>
-                      <div className="mt-0.5">Auditoría: cada {m.audit_interval_hours} h</div>
+                      <div>
+                        Uptime: cada {m.uptime_interval_min} min
+                        {formatPeruClock(m.next_check_at) ? ` (${formatPeruClock(m.next_check_at)})` : ''}
+                      </div>
+                      <div className="mt-0.5">
+                        Auditoría: cada {m.audit_interval_hours} h
+                        {formatPeruClock(m.last_audited_at) ? ` · últ. ${formatPeruClock(m.last_audited_at)}` : ''}
+                      </div>
                     </td>
 
                     <td className="py-3.5 px-5 text-right whitespace-nowrap">
@@ -1372,8 +1406,11 @@ export function MonitorsView({
                             ? 'Error'
                             : 'Omitido'}
                       </span>
-                      <span className="text-zinc-400 dark:text-zinc-500">
-                        {formatRelativeTime(inc.created_at)}
+                      <span
+                        className="text-zinc-400 dark:text-zinc-500"
+                        title={formatRelativeTime(inc.created_at)}
+                      >
+                        {formatPeruDateTime(inc.created_at) ?? formatRelativeTime(inc.created_at)}
                       </span>
                     </div>
                   </div>

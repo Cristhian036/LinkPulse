@@ -82,7 +82,13 @@ function LatencySeriesPanel({
     const ordered = [...entries].slice(0, 12).reverse();
     return ordered.map((e, i) => ({
       idx: i + 1,
-      label: `#${i + 1} · ${e.timestamp.slice(14, 19)}`,
+      label: `#${i + 1} · ${new Date(e.timestamp).toLocaleTimeString('es-PE', {
+        timeZone: 'America/Lima',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      })}`,
       target: e.target,
       durationMs: e.duration_ms,
       source: e.source,
