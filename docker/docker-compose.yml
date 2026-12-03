@@ -1,6 +1,7 @@
 services:
   nginx:
     image: nginx:1.27-alpine
+    profiles: ["legacy-ui"]
     restart: unless-stopped
     ports:
       - "80:80"
@@ -19,6 +20,7 @@ services:
       start_period: 10s
 
   api-gateway:
+    profiles: ["legacy-ui"]
     build:
       context: ./api-gateway
       dockerfile: Dockerfile
@@ -75,6 +77,8 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    ports:
+      - "6379:6379"
     command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
     volumes:
       - redis_data:/data
@@ -89,6 +93,8 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    ports:
+      - "5432:5432"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-linkpulse}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-linkpulse_secret}
@@ -151,12 +157,12 @@ services:
       - "--web.enable-lifecycle"
     ports:
       - "9090:9090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
     depends_on:
-      api-gateway:
-        condition: service_healthy
       redis_exporter:
         condition: service_started
     networks:
@@ -172,7 +178,7 @@ services:
     image: grafana/grafana:11.3.0
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "3001:3000"
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-linkpulse_admin}

@@ -12,8 +12,8 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { buildScanHistoryChartData, type ScanHistoryPoint } from '../lib/scanner-core';
-import type { ScanRecord } from '../types/linkpulse';
+import { buildScanHistoryChartData, type ScanHistoryPoint } from '../../back/lib/scanner-core';
+import type { ScanRecord } from '../../back/types/linkpulse';
 
 interface ScanHistoryChartsProps {
   history: ScanRecord[];

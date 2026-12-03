@@ -6,7 +6,7 @@ import path from 'node:path';
 import tls from 'node:tls';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
-import { isTransientPgError } from './src/db/index.ts';
+import { isTransientPgError } from './db/index.ts';
 import {
   consumeTelegramLinkCode,
   createIncident,
@@ -35,7 +35,7 @@ import {
   updateUserTelegramSettings,
   type DbMonitor,
   type DbUser,
-} from './src/db/repository.ts';
+} from './db/repository.ts';
 import {
   checkAuthRateLimit,
   hashPassword,
@@ -45,13 +45,13 @@ import {
   validateDisplayName,
   validatePasswordStrength,
   verifyPassword,
-} from './src/lib/password-auth.ts';
+} from './lib/password-auth.ts';
 import {
   ScanAuditError,
   classifyFetchFailure,
   classifyHttpResponse,
   classifyPreflightRejection,
-} from './src/lib/scan-diagnostics.ts';
+} from './lib/scan-diagnostics.ts';
 import {
   calculateHealthMetrics,
   computeP95,
@@ -62,7 +62,7 @@ import {
   generateScanCsv,
   isPrivateOrReservedIp,
   validateScanUrl,
-} from './src/lib/scanner-core.ts';
+} from './lib/scanner-core.ts';
 import {
   decryptBotToken,
   encryptBotToken,
@@ -83,8 +83,18 @@ import {
   resolveUserBotToken,
   sendTelegramMessage,
   verifyTelegramBotToken,
-} from './src/lib/telegram.ts';
-import { optionalAuth, requireAuth, type AuthRequest } from './src/middleware/auth.ts';
+} from './lib/telegram.ts';
+import { optionalAuth, requireAuth, type AuthRequest } from './middleware/auth.ts';
+import {
+  buildRedisCacheKey,
+  enqueueScanToRedis,
+  flushCacheInRedis,
+  getCachedScanFromRedis,
+  getJobFromRedis,
+  getRedisStats,
+  initRedisBridge,
+  isRedisBridgeReady,
+} from './lib/redis-bridge.ts';
 import type {
   AlertRuleStatus,
   BundleFileMeta,
@@ -101,7 +111,7 @@ import type {
   SslCheckResult,
   UserAccountSummary,
   WorkerReplicaStatus,
-} from './src/types/linkpulse.ts';
+} from './types/linkpulse.ts';
 
 const PORT = 3000;
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutos
@@ -111,7 +121,7 @@ const CONCURRENCY_LIMIT = 10;
 const MAIN_PAGE_TIMEOUT_MS = 12_000;
 const LINK_TIMEOUT_MS = 8_000;
 const UPTIME_TIMEOUT_MS = 10_000;
-const LINKPULSE_DIR = path.resolve(process.cwd(), 'linkpulse');
+const LINKPULSE_DIR = path.resolve(process.cwd(), 'docker');
 
 const BROWSER_PAGE_HEADERS: Record<string, string> = {
   'User-Agent':
@@ -148,6 +158,7 @@ function normalizeScanMode(raw: unknown): ScanMode {
 // --- Estado del Runtime (Caché temporal, cola de workers y telemetría Prometheus) ---
 const scansStore = new Map<string, ScanRecord>();
 const scanOrder: string[] = [];
+const pendingJobUsers = new Map<string, number | null>();
 const cacheStore = new Map<string, { expiresAt: number; record: ScanRecord }>();
 const jobQueue: Array<{
   jobId: string;
@@ -163,6 +174,65 @@ const workers: WorkerReplicaStatus[] = [
   { id: 'scanner-worker-1', status: 'up', jobs_processed: 0, active_jobs: 0, cpu_pct: 4.2, memory_mb: 78 },
   { id: 'scanner-worker-2', status: 'up', jobs_processed: 0, active_jobs: 0, cpu_pct: 3.8, memory_mb: 74 },
 ];
+
+async function applyExternalWorkerResult(jobId: string, payload: Partial<ScanRecord>): Promise<void> {
+  const existing = scansStore.get(jobId);
+  if (!existing) return;
+  if (existing.status === 'COMPLETED' || existing.status === 'FAILED') return;
+
+  const updated: ScanRecord = {
+    ...existing,
+    ...payload,
+    job_id: jobId,
+    metrics: payload.metrics ? { ...existing.metrics, ...payload.metrics } : existing.metrics,
+    security_headers: payload.security_headers ?? existing.security_headers,
+    ssl: payload.ssl !== undefined ? payload.ssl : existing.ssl,
+    links: payload.links ?? existing.links,
+  };
+  scansStore.set(jobId, updated);
+
+  if (updated.status === 'COMPLETED') {
+    runtimeMetrics.scansCompleted += 1;
+    runtimeMetrics.brokenLinksFoundTotal += updated.metrics.broken_links;
+    if (typeof updated.metrics.scan_duration_ms === 'number') {
+      runtimeMetrics.durationsSeconds.push(updated.metrics.scan_duration_ms / 1000);
+      runtimeMetrics.recentDurations.unshift({
+        job_id: jobId,
+        target: updated.target_url,
+        duration_ms: updated.metrics.scan_duration_ms,
+        source: 'worker',
+        timestamp: new Date().toISOString(),
+      });
+      if (runtimeMetrics.recentDurations.length > 15) {
+        runtimeMetrics.recentDurations.length = 15;
+      }
+    }
+    runtimeMetrics.latestByTarget.set(updated.target_url, {
+      brokenRatioPct: updated.metrics.broken_ratio_pct,
+      healthScore: updated.metrics.health_score,
+      sslDaysRemaining: updated.ssl?.days_remaining ?? null,
+    });
+    const workerTag = updated.worker_id || 'docker-worker';
+    pushLog(
+      workerTag,
+      'INFO',
+      `Docker Worker completó ${updated.target_url}: Salud ${updated.metrics.health_score}/100, rotos ${updated.metrics.broken_links}/${updated.metrics.total_links}`,
+    );
+    const ownerUserId = pendingJobUsers.get(jobId) ?? null;
+    pendingJobUsers.delete(jobId);
+    if (ownerUserId !== null) {
+      try {
+        await saveScanToDb(updated, ownerUserId, null);
+      } catch (err) {
+        console.error('Could not persist Docker worker scan to PostgreSQL:', err);
+      }
+    }
+  } else if (updated.status === 'FAILED') {
+    runtimeMetrics.scansFailed += 1;
+    pendingJobUsers.delete(jobId);
+    pushLog(updated.worker_id || 'docker-worker', 'WARN', `Docker Worker falló en ${updated.target_url}: ${updated.error_message || 'Error'}`);
+  }
+}
 let roundRobinCursor = 0;
 
 const runtimeMetrics = {
@@ -2874,13 +2944,16 @@ async function startServer(): Promise<void> {
 
     purgeExpiredCache();
     const cacheKey = buildCacheKey(validation.normalizedUrl, maxLinks, scanMode);
-    const cached = cacheStore.get(cacheKey);
+    const redisCacheKey = buildRedisCacheKey(validation.normalizedUrl, maxLinks, scanMode);
+    const redisCached = isRedisBridgeReady() ? await getCachedScanFromRedis(redisCacheKey) : null;
+    const memCached = cacheStore.get(cacheKey);
+    const cachedRecord = redisCached ?? (memCached && memCached.expiresAt > Date.now() ? memCached.record : null);
 
-    if (cached && cached.expiresAt > Date.now()) {
+    if (cachedRecord) {
       runtimeMetrics.cacheHitsTotal += 1;
       const hitRecord: ScanRecord = {
-        ...structuredClone(cached.record),
-        job_id: userId !== null ? crypto.randomUUID() : cached.record.job_id,
+        ...structuredClone(cachedRecord),
+        job_id: userId !== null ? crypto.randomUUID() : cachedRecord.job_id,
         source: 'cache',
         cache_hit: true,
         created_at: new Date().toISOString(),
@@ -2905,7 +2978,7 @@ async function startServer(): Promise<void> {
       pushLog(
         'api-gateway',
         'INFO',
-        `Cache HIT para ${validation.normalizedUrl} (modo=${scanMode}, límite=${maxLinks}, job_id=${hitRecord.job_id.slice(0, 8)})`,
+        `Cache HIT (${redisCached ? 'Redis' : 'Memoria'}) para ${validation.normalizedUrl} (modo=${scanMode}, límite=${maxLinks}, job_id=${hitRecord.job_id.slice(0, 8)})`,
       );
       res.status(200).json(hitRecord);
       return;
@@ -2950,22 +3023,39 @@ async function startServer(): Promise<void> {
       if (oldest) scansStore.delete(oldest);
     }
 
-    jobQueue.push({
-      jobId,
-      targetUrl: validation.normalizedUrl,
-      isDemoSite: Boolean(validation.isDemoSite),
-      maxLinks,
-      scanMode,
-      userId,
-      monitorId: null,
+    const enqueuedInRedis = await enqueueScanToRedis({
+      job_id: jobId,
+      target_url: validation.normalizedUrl,
+      max_links: maxLinks,
+      scan_mode: scanMode,
+      cache_key: redisCacheKey,
+      created_at: pendingRecord.created_at,
     });
-    pushLog(
-      'api-gateway',
-      'INFO',
-      `Cache MISS para ${validation.normalizedUrl} (modo=${scanMode}, límite=${maxLinks}) -> encolado job_id=${jobId.slice(0, 8)}`,
-    );
 
-    setTimeout(() => processQueue(), 30);
+    if (enqueuedInRedis) {
+      pendingJobUsers.set(jobId, userId);
+      pushLog(
+        'redis',
+        'INFO',
+        `Cache MISS para ${validation.normalizedUrl} -> encolado en Redis Docker job_id=${jobId.slice(0, 8)}`,
+      );
+    } else {
+      jobQueue.push({
+        jobId,
+        targetUrl: validation.normalizedUrl,
+        isDemoSite: Boolean(validation.isDemoSite),
+        maxLinks,
+        scanMode,
+        userId,
+        monitorId: null,
+      });
+      pushLog(
+        'api-gateway',
+        'INFO',
+        `Cache MISS para ${validation.normalizedUrl} (modo=${scanMode}, límite=${maxLinks}) -> encolado local job_id=${jobId.slice(0, 8)}`,
+      );
+      setTimeout(() => processQueue(), 30);
+    }
 
     res.status(202).json({
       job_id: jobId,
@@ -3003,8 +3093,15 @@ async function startServer(): Promise<void> {
     }
 
     const inMem = scansStore.get(jobId);
-    if (inMem) {
-      res.json(inMem);
+    if (inMem && (inMem.status === 'PENDING' || inMem.status === 'RUNNING') && isRedisBridgeReady()) {
+      const remote = await getJobFromRedis(jobId);
+      if (remote && remote.status) {
+        await applyExternalWorkerResult(jobId, remote);
+      }
+    }
+    const updatedInMem = scansStore.get(jobId);
+    if (updatedInMem) {
+      res.json(updatedInMem);
       return;
     }
 
@@ -3105,7 +3202,7 @@ async function startServer(): Promise<void> {
       status: 'ok',
       dependencies: {
         postgres: 'up',
-        redis: 'up',
+        redis: isRedisBridgeReady() ? 'up' : 'memory-fallback',
       },
       workers_up: workers.filter((w) => w.status === 'up').length,
       workers_total: workers.length,
@@ -3134,6 +3231,11 @@ async function startServer(): Promise<void> {
 
   app.get('/api/observability/summary', async (_req, res) => {
     const base = buildObservabilitySummary();
+    const redisStats = await getRedisStats();
+    if (redisStats.connected) {
+      base.totals.queue_depth = redisStats.queueDepth;
+      base.totals.cache_keys = redisStats.cacheKeys;
+    }
     const enriched = await enrichSummaryWithExternalPrometheus(base);
     res.json(enriched);
   });
@@ -3166,9 +3268,11 @@ async function startServer(): Promise<void> {
     res.json({ worker, summary: buildObservabilitySummary() });
   });
 
-  app.post('/api/cache/flush', (_req, res) => {
-    const removed = cacheStore.size;
+  app.post('/api/cache/flush', async (_req, res) => {
+    const memRemoved = cacheStore.size;
     cacheStore.clear();
+    const redisRemoved = await flushCacheInRedis();
+    const removed = memRemoved + redisRemoved;
     pushLog('redis', 'INFO', `FLUSHDB ejecutado: ${removed} clave(s) de caché eliminadas.`);
     res.json({ flushed: removed });
   });
@@ -3217,6 +3321,7 @@ async function startServer(): Promise<void> {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`LinkPulse server listening on http://0.0.0.0:${PORT}`);
+    void initRedisBridge(applyExternalWorkerResult);
     // Gentle 60s continuous monitoring scheduler (no eager startup probe)
     setInterval(() => {
       void runSchedulerTick();

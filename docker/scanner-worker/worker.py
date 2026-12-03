@@ -494,3 +494,129 @@ class WorkerSettings:
     redis_settings = RedisSettings.from_dsn(REDIS_URL)
     max_jobs = 10
     job_timeout = 60
+
+
+async def process_bridge_job(redis_client: aioredis.Redis, raw_payload: str) -> None:
+    """Procesa un trabajo encolado en Redis por el gateway Node.js (v1) y publica el resultado."""
+    payload = json.loads(raw_payload)
+    job_id = str(payload["job_id"])
+    target_url = str(payload["target_url"])
+    max_links = max(1, min(int(payload.get("max_links", MAX_LINKS_PER_SCAN)), 1000))
+    scan_mode = str(payload.get("scan_mode", "page"))
+    cache_key = str(payload.get("cache_key") or build_cache_key(target_url))
+    scan_start = time.perf_counter()
+
+    logger.info("Worker %s [bridge] iniciando job_id=%s target=%s max_links=%d mode=%s", WORKER_ID, job_id, target_url, max_links, scan_mode)
+    await redis_client.setex(
+        f"linkpulse:job:{job_id}",
+        3600,
+        json.dumps({"job_id": job_id, "status": "RUNNING", "worker_id": WORKER_ID}),
+    )
+
+    try:
+        async with httpx.AsyncClient(
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"},
+            follow_redirects=True,
+            timeout=LINK_TIMEOUT_SECONDS,
+        ) as client:
+            main_resp = await client.get(target_url)
+            main_html = main_resp.text if "html" in main_resp.headers.get("content-type", "").lower() else ""
+            sec_headers = {h: main_resp.headers.get(h) for h in SECURITY_HEADER_NAMES}
+
+            extracted = extract_links(main_html, str(main_resp.url), max_links)
+            semaphore = asyncio.Semaphore(CONCURRENCY_LIMIT)
+            link_tasks = [check_single_link(client, semaphore, item) for item in extracted]
+            ssl_task = asyncio.to_thread(inspect_ssl_certificate_sync, target_url)
+
+            link_results, ssl_info = await asyncio.gather(
+                asyncio.gather(*link_tasks),
+                ssl_task,
+            )
+
+        broken_ratio_pct, health_score = compute_scores(link_results, ssl_info, sec_headers)
+        total_links = len(link_results)
+        broken_links = sum(1 for r in link_results if r["is_broken"])
+        valid_links = total_links - broken_links
+        duration_sec = time.perf_counter() - scan_start
+        duration_ms = int(duration_sec * 1000)
+        completed_at = datetime.datetime.now(tz=datetime.timezone.utc)
+
+        SCANS_TOTAL.labels(status="completed").inc()
+        if broken_links > 0:
+            BROKEN_LINKS_FOUND_TOTAL.inc(broken_links)
+        BROKEN_LINKS_RATIO_PERCENT.labels(target=target_url).set(broken_ratio_pct)
+        WEB_HEALTH_SCORE.labels(target=target_url).set(health_score)
+        if ssl_info["days_remaining"] is not None:
+            SSL_DAYS_REMAINING.labels(target=target_url).set(ssl_info["days_remaining"])
+        SCAN_DURATION_SECONDS.observe(duration_sec)
+
+        result_payload = {
+            "job_id": job_id,
+            "target_url": target_url,
+            "status": "COMPLETED",
+            "source": "worker",
+            "cache_hit": False,
+            "worker_id": WORKER_ID,
+            "metrics": {
+                "total_links": total_links,
+                "valid_links": valid_links,
+                "broken_links": broken_links,
+                "broken_ratio_pct": broken_ratio_pct,
+                "health_score": health_score,
+                "scan_duration_ms": duration_ms,
+                "max_links_applied": max_links,
+                "scan_mode": scan_mode,
+                "pages_crawled": 1,
+            },
+            "security_headers": sec_headers,
+            "ssl": {
+                **ssl_info,
+                "not_after": ssl_info["not_after"].isoformat() if ssl_info["not_after"] else None,
+            },
+            "links": link_results,
+            "error_message": None,
+            "created_at": payload.get("created_at") or completed_at.isoformat(),
+            "completed_at": completed_at.isoformat(),
+        }
+
+        await redis_client.setex(f"linkpulse:job:{job_id}", 3600, json.dumps(result_payload))
+        await redis_client.setex(cache_key, CACHE_TTL_SECONDS, json.dumps(result_payload))
+        await redis_client.publish("linkpulse:events", job_id)
+        logger.info("Worker %s [bridge] completó job_id=%s score=%d broken=%d/%d en %dms", WORKER_ID, job_id, health_score, broken_links, total_links, duration_ms)
+
+    except Exception as exc:
+        duration_sec = time.perf_counter() - scan_start
+        SCANS_TOTAL.labels(status="failed").inc()
+        SCAN_DURATION_SECONDS.observe(duration_sec)
+        logger.exception("Worker %s [bridge] falló job_id=%s: %s", WORKER_ID, job_id, exc)
+        fail_payload = {
+            "job_id": job_id,
+            "target_url": target_url,
+            "status": "FAILED",
+            "source": "worker",
+            "cache_hit": False,
+            "worker_id": WORKER_ID,
+            "error_message": str(exc)[:300],
+            "completed_at": datetime.datetime.now(tz=datetime.timezone.utc).isoformat(),
+        }
+        await redis_client.setex(f"linkpulse:job:{job_id}", 3600, json.dumps(fail_payload))
+        await redis_client.publish("linkpulse:events", job_id)
+
+
+async def run_bridge_loop() -> None:
+    """Bucle principal del worker Docker escuchando trabajos en Redis."""
+    start_http_server(METRICS_PORT)
+    redis_client = aioredis.from_url(REDIS_URL, decode_responses=True)
+    logger.info("Worker %s escuchando cola 'linkpulse:queue:jobs' (Prometheus :%d)", WORKER_ID, METRICS_PORT)
+    try:
+        while True:
+            item = await redis_client.brpop("linkpulse:queue:jobs", timeout=5)
+            if item:
+                _, raw_payload = item
+                await process_bridge_job(redis_client, raw_payload)
+    finally:
+        await redis_client.aclose()
+
+
+if __name__ == "__main__":
+    asyncio.run(run_bridge_loop())

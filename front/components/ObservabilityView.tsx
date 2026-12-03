@@ -29,7 +29,7 @@ import type {
   ContainerTelemetryPoint,
   ObservabilitySummary,
   WorkerReplicaStatus,
-} from '../types/linkpulse';
+} from '../../back/types/linkpulse';
 
 type LogLevelFilter = 'ALL' | 'INFO' | 'WARN' | 'ERROR';
 type TechnicalTab = 'services' | 'logs' | 'metrics';

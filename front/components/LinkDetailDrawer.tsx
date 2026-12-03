@@ -8,8 +8,8 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import { analyzeLinkContext, isLinkAccessRestricted } from '../lib/scanner-core';
-import type { LinkCheckResult, ScanRecord } from '../types/linkpulse';
+import { analyzeLinkContext, isLinkAccessRestricted } from '../../back/lib/scanner-core';
+import type { LinkCheckResult, ScanRecord } from '../../back/types/linkpulse';
 
 interface LinkDetailDrawerProps {
   link: LinkCheckResult | null;

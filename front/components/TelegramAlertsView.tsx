@@ -27,7 +27,7 @@ import type {
   TelegramBotTestResult,
   TelegramDetectedChat,
   UserAlertPreferences,
-} from '../types/linkpulse';
+} from '../../back/types/linkpulse';
 
 const DIGEST_OPTIONS = [
   { value: 6, label: 'Cada 6 horas' },

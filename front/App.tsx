@@ -9,7 +9,7 @@ import { Sidebar, TopBar, type ActiveTab } from './components/Sidebar';
 import { TelegramAlertsView } from './components/TelegramAlertsView';
 import { useAuth } from './contexts/AuthContext';
 import { useTheme } from './hooks/useTheme';
-import type { ScanDiagnostic, ScanLinkLimitOption, ScanMode, ScanRecord } from './types/linkpulse';
+import type { ScanDiagnostic, ScanLinkLimitOption, ScanMode, ScanRecord } from '../back/types/linkpulse';
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;

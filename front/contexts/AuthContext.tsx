@@ -14,7 +14,7 @@ import {
   type User as FirebaseUser,
 } from 'firebase/auth';
 import { auth, googleAuthProvider } from '../lib/firebase';
-import type { UserAccountSummary } from '../types/linkpulse';
+import type { UserAccountSummary } from '../../back/types/linkpulse';
 
 export interface AuthUser {
   uid: string;

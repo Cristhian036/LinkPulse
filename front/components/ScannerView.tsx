@@ -29,9 +29,9 @@ import type {
   ScanLinkLimitOption,
   ScanMode,
   ScanRecord,
-} from '../types/linkpulse';
-import { resolveScanDiagnostic } from '../lib/scan-diagnostics';
-import { isLinkAccessRestricted } from '../lib/scanner-core';
+} from '../../back/types/linkpulse';
+import { resolveScanDiagnostic } from '../../back/lib/scan-diagnostics';
+import { isLinkAccessRestricted } from '../../back/lib/scanner-core';
 import { LinkDetailDrawer } from './LinkDetailDrawer';
 import { ScanHistoryCharts } from './ScanHistoryCharts';
 import {

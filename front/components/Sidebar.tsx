@@ -13,9 +13,9 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { computeSessionSummary } from '../lib/scanner-core';
+import { computeSessionSummary } from '../../back/lib/scanner-core';
 import type { ThemeMode } from '../hooks/useTheme';
-import type { ScanRecord } from '../types/linkpulse';
+import type { ScanRecord } from '../../back/types/linkpulse';
 import { ScrambleText } from './ScrambleText';
 
 export type ActiveTab =

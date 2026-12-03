@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import type { ThemeMode } from '../hooks/useTheme';
-import type { ScanLinkLimitOption, ScanMode, ScanRecord } from '../types/linkpulse';
+import type { ScanLinkLimitOption, ScanMode, ScanRecord } from '../../back/types/linkpulse';
 import { BrandMark, type ActiveTab } from './Sidebar';
 import { ScrambleText } from './ScrambleText';
 

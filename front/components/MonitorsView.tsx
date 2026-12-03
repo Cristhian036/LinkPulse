@@ -20,7 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import type { IncidentRecord, MonitorRecord, ScanRecord } from '../types/linkpulse';
+import type { IncidentRecord, MonitorRecord, ScanRecord } from '../../back/types/linkpulse';
 
 interface MonitorsViewProps {
   prefillUrl: string | null;
