@@ -3428,14 +3428,16 @@ async function startServer(): Promise<void> {
       }
     }
 
-    const enqueuedInRedis = await enqueueScanToRedis({
-      job_id: jobId,
-      target_url: validation.normalizedUrl,
-      max_links: maxLinks,
-      scan_mode: scanMode,
-      cache_key: redisCacheKey,
-      created_at: pendingRecord.created_at,
-    });
+    const enqueuedInRedis = isRedisBridgeReady()
+      ? await enqueueScanToRedis({
+          job_id: jobId,
+          target_url: validation.normalizedUrl,
+          max_links: maxLinks,
+          scan_mode: scanMode,
+          cache_key: redisCacheKey,
+          created_at: pendingRecord.created_at,
+        })
+      : false;
 
     if (enqueuedInRedis) {
       pendingJobUsers.set(jobId, userId);
@@ -3445,16 +3447,21 @@ async function startServer(): Promise<void> {
         `Cache MISS para ${validation.normalizedUrl} -> encolado en Redis Docker job_id=${jobId.slice(0, 8)}`,
       );
     } else {
-      scansStore.delete(jobId);
-      pushLog(
-        'redis',
-        'ERROR',
-        `No se pudo encolar ${validation.normalizedUrl}: Redis / Docker workers no disponibles.`,
-      );
-      res.status(503).json({
-        detail: 'Los contenedores Docker / Redis no están disponibles para procesar el escaneo.',
+      jobQueue.push({
+        jobId,
+        targetUrl: validation.normalizedUrl,
+        isDemoSite: Boolean(validation.isDemoSite),
+        maxLinks,
+        scanMode,
+        userId,
+        monitorId: null,
       });
-      return;
+      processQueue();
+      pushLog(
+        'api-gateway',
+        'INFO',
+        `Cache MISS para ${validation.normalizedUrl} -> encolado en worker local job_id=${jobId.slice(0, 8)}`,
+      );
     }
 
     res.status(202).json({
@@ -3783,10 +3790,9 @@ async function startServer(): Promise<void> {
 
   const redisConnected = await initRedisBridge(applyExternalWorkerResult);
   if (!redisConnected) {
-    console.error(
-      '[Error] Docker / Redis no está disponible (verifica REDIS_URL y que los contenedores estén activos). LinkPulse no puede iniciar sin Docker.',
+    console.log(
+      '[LinkPulse] Redis no configurado o no disponible; usando cola y caché en memoria del servidor.',
     );
-    process.exit(1);
   }
 
   app.listen(PORT, '0.0.0.0', () => {
