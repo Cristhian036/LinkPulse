@@ -1,0 +1,25 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: "linkpulse-web"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["linkpulse-web:3000"]
+
+  - job_name: "scanner-worker"
+    metrics_path: /metrics
+    dns_sd_configs:
+      - names:
+          - "scanner-worker"
+        type: "A"
+        port: 8001
+
+  - job_name: "redis_exporter"
+    static_configs:
+      - targets: ["redis_exporter:9121"]
+
+  - job_name: "cadvisor"
+    static_configs:
+      - targets: ["cadvisor:8080"]
