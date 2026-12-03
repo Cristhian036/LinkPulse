@@ -5,6 +5,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import socket
 import ssl
 import time
@@ -182,6 +183,30 @@ def inspect_ssl_certificate_sync(target_url: str) -> dict[str, Any]:
         }
 
 
+ALLOWED_LINK_RELS = {
+    "stylesheet",
+    "icon",
+    "shortcut",
+    "apple-touch-icon",
+    "manifest",
+    "preload",
+    "modulepreload",
+    "canonical",
+}
+
+SPA_SKIP_ROUTE_PREFIXES = ("/_next/", "/static/", "/assets/", "/api/", "/__")
+SPA_NOISE_DOMAINS = (
+    "w3.org",
+    "reactjs.org",
+    "react.dev",
+    "nextjs.org",
+    "schema.org",
+    "xmlns.com",
+    "mozilla.org",
+    "github.com/vercel",
+)
+
+
 def extract_links(html: str, base_url: str, max_links: int) -> list[dict[str, str]]:
     soup = BeautifulSoup(html, "html.parser")
     seen: set[str] = set()
@@ -190,8 +215,25 @@ def extract_links(html: str, base_url: str, max_links: int) -> list[dict[str, st
     candidates: list[tuple[str, str]] = []
     for tag in soup.find_all("a", href=True):
         candidates.append((tag["href"].strip(), "a"))
-    for tag in soup.find_all("img", src=True):
-        candidates.append((tag["src"].strip(), "img"))
+    for tag in soup.find_all("img"):
+        for attr in ("src", "data-src"):
+            val = tag.get(attr)
+            if isinstance(val, str) and val.strip():
+                candidates.append((val.strip(), "img"))
+        srcset = tag.get("srcset")
+        if isinstance(srcset, str) and srcset.strip():
+            for entry in srcset.split(","):
+                part = entry.strip().split(" ")[0].strip()
+                if part:
+                    candidates.append((part, "img"))
+    for tag in soup.find_all("script", src=True):
+        candidates.append((tag["src"].strip(), "script"))
+    for tag in soup.find_all("link", href=True):
+        rels = tag.get("rel") or []
+        if isinstance(rels, str):
+            rels = [rels]
+        if any(r.lower() in ALLOWED_LINK_RELS for r in rels):
+            candidates.append((tag["href"].strip(), "link"))
 
     for raw_ref, tag_type in candidates:
         if not raw_ref or raw_ref.startswith(("#", "mailto:", "tel:", "javascript:", "data:")):
@@ -210,11 +252,148 @@ def extract_links(html: str, base_url: str, max_links: int) -> list[dict[str, st
     return extracted
 
 
+async def discover_spa_and_sitemap_links(
+    client: httpx.AsyncClient,
+    base_url: str,
+    extracted: list[dict[str, str]],
+    max_links: int,
+    scan_mode: str,
+) -> tuple[list[dict[str, str]], int, list[str]]:
+    parsed_base = urlparse(base_url)
+    origin = f"{parsed_base.scheme}://{parsed_base.netloc}"
+    base_host = (parsed_base.hostname or "").lower()
+    seen = {item["url"] for item in extracted}
+    sources = ["html"]
+    pages_crawled = 1
+
+    def add_candidate(raw_url: str, tag_type: str, source_tag: str) -> bool:
+        if len(extracted) >= max_links:
+            return False
+        abs_url = urljoin(base_url, raw_url).split("#")[0]
+        p = urlparse(abs_url)
+        if p.scheme not in ("http", "https") or abs_url in seen:
+            return False
+        seen.add(abs_url)
+        extracted.append({"url": abs_url, "tag_type": tag_type})
+        if source_tag not in sources:
+            sources.append(source_tag)
+        return True
+
+    has_anchor_links = any(item["tag_type"] == "a" for item in extracted)
+    should_inspect_spa = scan_mode == "deep" or not has_anchor_links
+
+    if should_inspect_spa and len(extracted) < max_links:
+        # 1. Check sitemap.xml / robots.txt
+        sitemap_urls = [f"{origin}/sitemap.xml"]
+        try:
+            robots_resp = await client.get(f"{origin}/robots.txt", timeout=4.0)
+            if robots_resp.status_code == 200:
+                for line in robots_resp.text.splitlines():
+                    if line.lower().startswith("sitemap:"):
+                        sm = line.split(":", 1)[1].strip()
+                        if sm and sm not in sitemap_urls:
+                            sitemap_urls.append(sm)
+        except Exception:
+            pass
+
+        for sm_url in sitemap_urls[:2]:
+            if len(extracted) >= max_links:
+                break
+            try:
+                sm_resp = await client.get(sm_url, timeout=5.0)
+                if sm_resp.status_code == 200 and "<loc>" in sm_resp.text:
+                    locs = re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", sm_resp.text, re.IGNORECASE)
+                    for loc in locs[:40]:
+                        if not add_candidate(loc, "sitemap", "sitemap"):
+                            break
+            except Exception:
+                pass
+
+        # 2. Inspect same-origin SPA JS chunks for routes/links
+        js_chunks = [
+            item["url"]
+            for item in extracted
+            if item["tag_type"] == "script"
+            and (urlparse(item["url"]).hostname or "").lower() == base_host
+            and not any(skip in item["url"] for skip in ("polyfills", "webpack", "framework"))
+        ]
+        # Prioritize app/page/index bundles first
+        js_chunks.sort(
+            key=lambda u: 0 if any(k in u for k in ("app/page", "app/layout", "main", "index")) else 1
+        )
+        for js_url in js_chunks[:5]:
+            if len(extracted) >= max_links:
+                break
+            try:
+                js_resp = await client.get(js_url, timeout=5.0)
+                if js_resp.status_code != 200 or len(js_resp.content) > 600_000:
+                    continue
+                js_text = js_resp.text
+                # Extract static route props like href:"/producto?key=" or to:"/about"
+                routes = re.findall(r'(?:href|to|pathname)\s*:\s*["\'](/[^"\'\s`{}*$]+)["\']', js_text)
+                for route in routes[:20]:
+                    if route.startswith(SPA_SKIP_ROUTE_PREFIXES):
+                        continue
+                    # Trim trailing query-param key stub like /producto?key= -> keep as /producto if ends with '='
+                    clean_route = route.rstrip("=") if route.endswith("=") and "?" in route else route
+                    if clean_route.endswith("?"):
+                        clean_route = clean_route[:-1]
+                    if not add_candidate(clean_route, "a", "spa-bundle"):
+                        break
+
+                ext_urls = re.findall(r'https?://[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:/[^\s"\'<>`\\)]*)?', js_text)
+                for ext in ext_urls[:15]:
+                    low = ext.lower()
+                    if any(noise in low for noise in SPA_NOISE_DOMAINS):
+                        continue
+                    if not add_candidate(ext, "a", "spa-bundle"):
+                        break
+            except Exception:
+                pass
+
+    # 3. In deep mode, crawl up to 6 same-origin HTML pages to find deeper links
+    if scan_mode == "deep" and len(extracted) < max_links:
+        subpages = [
+            item["url"]
+            for item in extracted
+            if item["tag_type"] == "a"
+            and (urlparse(item["url"]).hostname or "").lower() == base_host
+            and item["url"].rstrip("/") != base_url.rstrip("/")
+        ][:6]
+        for sub_url in subpages:
+            if len(extracted) >= max_links:
+                break
+            try:
+                sub_resp = await client.get(sub_url, timeout=5.0)
+                if sub_resp.status_code == 200 and "html" in sub_resp.headers.get("content-type", "").lower():
+                    pages_crawled += 1
+                    sub_links = extract_links(sub_resp.text, str(sub_resp.url), max_links - len(extracted))
+                    for sl in sub_links:
+                        if not add_candidate(sl["url"], sl["tag_type"], "deep-crawl"):
+                            break
+            except Exception:
+                pass
+
+    return extracted, pages_crawled, sources
+
+
+def _parse_retry_after_seconds(raw_header: str | None, attempt: int) -> float:
+    fallback = 1.2 if attempt == 0 else 2.2
+    if not raw_header:
+        return fallback
+    try:
+        secs = float(raw_header.strip())
+        return max(0.5, min(4.0, secs))
+    except ValueError:
+        return fallback
+
+
 async def check_single_link(
     client: httpx.AsyncClient,
     semaphore: asyncio.Semaphore,
     item: dict[str, str],
     dns_cache: dict[str, bool] | None = None,
+    allow_rate_limit_retry: bool = False,
 ) -> dict[str, Any]:
     url = item["url"]
     tag_type = item["tag_type"]
@@ -229,13 +408,24 @@ async def check_single_link(
             "error_detail": "Bloqueado por filtro anti-SSRF",
         }
 
+    max_attempts = 3 if allow_rate_limit_retry else 1
     async with semaphore:
         start = time.perf_counter()
         try:
-            resp = await client.head(url, follow_redirects=True, timeout=LINK_TIMEOUT_SECONDS)
-            if resp.status_code in (400, 403, 405, 501):
+            resp: httpx.Response | None = None
+            for attempt in range(max_attempts):
                 start = time.perf_counter()
-                resp = await client.get(url, follow_redirects=True, timeout=LINK_TIMEOUT_SECONDS)
+                resp = await client.head(url, follow_redirects=True, timeout=LINK_TIMEOUT_SECONDS)
+                if resp.status_code in (400, 403, 405, 501):
+                    start = time.perf_counter()
+                    resp = await client.get(url, follow_redirects=True, timeout=LINK_TIMEOUT_SECONDS)
+                if resp.status_code == 429 and attempt + 1 < max_attempts:
+                    wait_sec = _parse_retry_after_seconds(resp.headers.get("Retry-After"), attempt)
+                    await asyncio.sleep(wait_sec)
+                    continue
+                break
+
+            assert resp is not None
             elapsed_ms = max(1, int((time.perf_counter() - start) * 1000))
             is_restricted = resp.status_code in (401, 403, 429)
             is_broken = resp.status_code >= 400 and not is_restricted
@@ -611,6 +801,13 @@ async def process_bridge_job(redis_client: aioredis.Redis, raw_payload: str) -> 
             sec_headers = {h: main_resp.headers.get(h) for h in SECURITY_HEADER_NAMES}
 
             extracted = extract_links(main_html, str(main_resp.url), max_links)
+            extracted, pages_crawled, discovery_sources = await discover_spa_and_sitemap_links(
+                client,
+                str(main_resp.url),
+                extracted,
+                max_links,
+                scan_mode,
+            )
             total_to_check = len(extracted)
             await publish_progress("discovering", 0, total_to_check, 0, 0, 0, 0, force=True)
             await prewarm_dns([item["url"] for item in extracted])
@@ -633,7 +830,14 @@ async def process_bridge_job(redis_client: aioredis.Redis, raw_payload: str) -> 
                     if host not in host_sems:
                         host_sems[host] = asyncio.Semaphore(1)
                     async with host_sems[host]:
-                        res = await check_single_link(client, global_sem, item, dns_cache)
+                        res = await check_single_link(
+                            client,
+                            global_sem,
+                            item,
+                            dns_cache,
+                            allow_rate_limit_retry=True,
+                        )
+                        await asyncio.sleep(0.18)
                 else:
                     res = await check_single_link(client, global_sem, item, dns_cache)
 
@@ -735,7 +939,8 @@ async def process_bridge_job(redis_client: aioredis.Redis, raw_payload: str) -> 
                 "scan_duration_ms": duration_ms,
                 "max_links_applied": max_links,
                 "scan_mode": scan_mode,
-                "pages_crawled": 1,
+                "pages_crawled": pages_crawled,
+                "discovery_sources": discovery_sources,
             },
             "security_headers": sec_headers,
             "ssl": {

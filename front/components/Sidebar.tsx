@@ -10,6 +10,7 @@ import {
   Radar,
   Search,
   Sun,
+  Trash2,
   User,
   X,
 } from 'lucide-react';
@@ -36,6 +37,7 @@ interface SidebarProps {
   history: ScanRecord[];
   activeJobId: string | null;
   onSelectScan: (scan: ScanRecord) => void;
+  onClearHistory?: () => Promise<boolean>;
   mobileOpen: boolean;
   onCloseMobile: () => void;
   theme: ThemeMode;
@@ -102,6 +104,7 @@ export function Sidebar({
   history,
   activeJobId,
   onSelectScan,
+  onClearHistory,
   mobileOpen,
   onCloseMobile,
   theme,
@@ -109,6 +112,8 @@ export function Sidebar({
 }: SidebarProps) {
   const { user, account, signOutUser } = useAuth();
   const [historyFilter, setHistoryFilter] = useState('');
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearingHistory, setClearingHistory] = useState(false);
   const session = useMemo(() => computeSessionSummary(history), [history]);
 
   const filteredHistory = useMemo(() => {
@@ -235,15 +240,56 @@ export function Sidebar({
 
       {/* Recent Scans List (Scrollable middle region so Footer never clips) */}
       <div className="pt-3 px-3 border-t border-zinc-200/80 dark:border-zinc-800/80 flex-1 min-h-0 flex flex-col">
-        <div className="flex items-center justify-between mb-2 px-1.5 shrink-0">
+        <div className="flex items-center justify-between mb-2 px-1.5 shrink-0 gap-2">
           <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
             Escaneos recientes
           </span>
           {history.length > 0 && (
-            <span className="text-[11px] font-mono tabular-nums text-zinc-400 dark:text-zinc-500">
-              {filteredHistory.length}
-              {historyFilter.trim() ? `/${history.length}` : ''}
-            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-[11px] font-mono tabular-nums text-zinc-400 dark:text-zinc-500">
+                {filteredHistory.length}
+                {historyFilter.trim() ? `/${history.length}` : ''}
+              </span>
+              {onClearHistory && (
+                confirmClear ? (
+                  <div className="inline-flex items-center gap-1 text-[10px]">
+                    <button
+                      type="button"
+                      disabled={clearingHistory}
+                      onClick={async () => {
+                        setClearingHistory(true);
+                        await onClearHistory();
+                        setClearingHistory(false);
+                        setConfirmClear(false);
+                        setHistoryFilter('');
+                      }}
+                      className="px-1.5 py-0.5 font-semibold text-white bg-red-600 hover:bg-red-500 rounded transition-colors disabled:opacity-50"
+                    >
+                      {clearingHistory ? '...' : 'Sí'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={clearingHistory}
+                      onClick={() => setConfirmClear(false)}
+                      className="px-1.5 py-0.5 text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200 rounded"
+                    >
+                      No
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClear(true)}
+                    title="Limpiar historial de escaneos"
+                    aria-label="Limpiar historial de escaneos"
+                    className="inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-red-600 dark:hover:text-red-400 transition-colors"
+                  >
+                    <Trash2 className="w-3 h-3" aria-hidden="true" />
+                    <span>Limpiar</span>
+                  </button>
+                )
+              )}
+            </div>
           )}
         </div>
 

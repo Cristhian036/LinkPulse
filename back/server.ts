@@ -16,6 +16,7 @@ import {
   createMonitor,
   createTelegramLinkCode,
   deleteMonitorForUser,
+  deleteScansForUser,
   getDueAuditMonitors,
   getDueUptimeMonitors,
   getLatestActiveLinkCode,
@@ -1710,6 +1711,7 @@ async function runMonitorFullAudit(
       validation.normalizedUrl,
       Boolean(validation.isDemoSite),
       DEFAULT_MAX_LINKS_PER_SCAN,
+      'deep',
     );
     const durationMs = Math.max(45, Date.now() - startMs);
     const metrics = {
@@ -1844,17 +1846,22 @@ async function sendDigestForUser(owner: DbUser): Promise<{
   ok: boolean;
   error: string | null;
   monitorCount: number;
+  scanCount: number;
 }> {
-  const userMonitors = await listMonitorsByUser(owner.id);
+  const [userMonitors, userScans] = await Promise.all([
+    listMonitorsByUser(owner.id),
+    listScansForUser(owner.id, 15).catch(() => []),
+  ]);
   const serialized = userMonitors.map(serializeMonitor);
-  const html = formatHealthDigestMessage(serialized);
+  const completedScans = userScans.filter((s) => s.status === 'COMPLETED');
+  const html = formatHealthDigestMessage(serialized, completedScans);
 
   const delivery = await deliverAndRecordIncident({
     owner,
     eventType: 'DIGEST',
     severity: 'info',
-    title: `Resumen de salud (${serialized.length} sitio${serialized.length === 1 ? '' : 's'})`,
-    detail: `UP: ${serialized.filter((m) => m.status === 'UP').length} · DOWN: ${serialized.filter((m) => m.status === 'DOWN').length} · Pausados: ${serialized.filter((m) => m.is_paused).length}.`,
+    title: `Resumen (${serialized.length} monitor${serialized.length === 1 ? '' : 'es'} · ${completedScans.length} escaneo${completedScans.length === 1 ? '' : 's'})`,
+    detail: `Monitores UP: ${serialized.filter((m) => m.status === 'UP').length} · DOWN: ${serialized.filter((m) => m.status === 'DOWN').length} · Escaneos recientes: ${completedScans.length}.`,
     telegramHtml: html,
     allowTelegram: true,
   });
@@ -1867,6 +1874,7 @@ async function sendDigestForUser(owner: DbUser): Promise<{
     ok: delivery.telegramStatus === 'sent',
     error: delivery.telegramError,
     monitorCount: serialized.length,
+    scanCount: completedScans.length,
   };
 }
 
@@ -3022,7 +3030,11 @@ async function startServer(): Promise<void> {
         res.status(502).json({ detail: result.error || 'No se pudo enviar el resumen a Telegram.' });
         return;
       }
-      res.json({ ok: true, monitors_included: result.monitorCount });
+      res.json({
+        ok: true,
+        monitors_included: result.monitorCount,
+        scans_included: result.scanCount,
+      });
     } catch (error) {
       console.error('POST /api/account/telegram/digest failed:', error);
       res.status(500).json({ detail: 'Error generando el resumen periódico.' });
@@ -3478,6 +3490,52 @@ async function startServer(): Promise<void> {
       .map((id) => scansStore.get(id))
       .filter((item): item is ScanRecord => Boolean(item));
     res.json({ scans: items });
+  });
+
+  app.delete('/api/scans', optionalAuth, async (req: AuthRequest, res) => {
+    try {
+      const targetUrl =
+        typeof req.query.target_url === 'string' && req.query.target_url.trim()
+          ? req.query.target_url.trim()
+          : undefined;
+
+      let deletedCount = 0;
+
+      if (req.dbUser) {
+        deletedCount = await deleteScansForUser(req.dbUser.id, targetUrl);
+        for (let i = scanOrder.length - 1; i >= 0; i--) {
+          const id = scanOrder[i];
+          const item = scansStore.get(id);
+          const ownerId = pendingJobUsers.get(id);
+          const matchesUser = ownerId === req.dbUser.id;
+          const matchesUrl = !targetUrl || item?.target_url.trim() === targetUrl;
+          if (matchesUser && matchesUrl) {
+            scansStore.delete(id);
+            pendingJobUsers.delete(id);
+            scanOrder.splice(i, 1);
+          }
+        }
+      } else {
+        for (let i = scanOrder.length - 1; i >= 0; i--) {
+          const id = scanOrder[i];
+          const item = scansStore.get(id);
+          const ownerId = pendingJobUsers.get(id);
+          const isAnonymous = ownerId === undefined || ownerId === null;
+          const matchesUrl = !targetUrl || item?.target_url.trim() === targetUrl;
+          if (isAnonymous && matchesUrl) {
+            scansStore.delete(id);
+            pendingJobUsers.delete(id);
+            scanOrder.splice(i, 1);
+            deletedCount += 1;
+          }
+        }
+      }
+
+      res.json({ ok: true, deleted: deletedCount });
+    } catch (error) {
+      console.error('DELETE /api/scans failed:', error);
+      res.status(500).json({ detail: 'No se pudo limpiar el historial de escaneos.' });
+    }
   });
 
   app.get('/api/scans/:jobId', optionalAuth, async (req: AuthRequest, res) => {

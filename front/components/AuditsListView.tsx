@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Search,
   Timer,
+  Trash2,
   XCircle,
 } from 'lucide-react';
 import {
@@ -37,6 +38,7 @@ interface AuditsListViewProps {
   history: ScanRecord[];
   activeJobId: string | null;
   onRefresh: () => void;
+  onClearHistory: (targetUrl?: string) => Promise<boolean>;
   onGoToScanner: () => void;
   onGoToMonitors: () => void;
   onMonitorUrl: (url: string) => void;
@@ -110,6 +112,7 @@ export function AuditsListView({
   history,
   activeJobId,
   onRefresh,
+  onClearHistory,
   onGoToScanner,
   onGoToMonitors,
   onMonitorUrl,
@@ -130,6 +133,8 @@ export function AuditsListView({
   const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
   const [selectedRunJobId, setSelectedRunJobId] = useState<string | null>(null);
   const [selectedDetailMode, setSelectedDetailMode] = useState<ScanMode | null>(null);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [busyClear, setBusyClear] = useState(false);
 
   // Agrupar por URL única (1 fila por sitio, priorizando ejecuciones activas o la más reciente)
   const siteGroups = useMemo<SiteAuditGroup[]>(() => {
@@ -519,6 +524,43 @@ export function AuditsListView({
             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
             Actualizar
           </button>
+          {history.length > 0 && (
+            confirmClearAll ? (
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={busyClear}
+                  onClick={async () => {
+                    setBusyClear(true);
+                    await onClearHistory();
+                    setBusyClear(false);
+                    setConfirmClearAll(false);
+                    setQuery('');
+                  }}
+                  className="px-3 py-2 text-xs font-semibold rounded-md bg-red-600 hover:bg-red-500 text-white transition-colors whitespace-nowrap disabled:opacity-50"
+                >
+                  {busyClear ? 'Limpiando...' : 'Confirmar limpieza'}
+                </button>
+                <button
+                  type="button"
+                  disabled={busyClear}
+                  onClick={() => setConfirmClearAll(false)}
+                  className="px-2.5 py-2 text-xs font-medium rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-[#141418] text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors whitespace-nowrap"
+                >
+                  Cancelar
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmClearAll(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#141418] text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors whitespace-nowrap"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                Limpiar historial
+              </button>
+            )
+          )}
           <button
             type="button"
             onClick={onGoToMonitors}
@@ -819,10 +861,24 @@ export function AuditsListView({
                         </span>
                       </td>
                       <td className="py-3 px-5 text-right whitespace-nowrap">
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-400">
-                          Ver tiempos
-                          <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-                        </span>
+                        <div className="inline-flex items-center justify-end gap-2">
+                          <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-400">
+                            Ver tiempos
+                            <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void onClearHistory(group.url);
+                            }}
+                            title={`Eliminar auditorías de ${group.url}`}
+                            aria-label={`Eliminar auditorías de ${group.url}`}
+                            className="p-1 text-zinc-400 hover:text-red-600 dark:hover:text-red-400 rounded transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );

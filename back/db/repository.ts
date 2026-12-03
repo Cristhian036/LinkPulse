@@ -656,6 +656,25 @@ export async function getScanByJobIdForUser(
   }
 }
 
+export async function deleteScansForUser(
+  userId: number,
+  targetUrl?: string,
+): Promise<number> {
+  try {
+    const whereClause = targetUrl
+      ? and(eq(scans.userId, userId), eq(scans.targetUrl, targetUrl))
+      : eq(scans.userId, userId);
+    const deleted = await db
+      .delete(scans)
+      .where(whereClause)
+      .returning({ id: scans.id });
+    return deleted.length;
+  } catch (error) {
+    console.error('Database query failed in deleteScansForUser:', error);
+    throw new Error('No se pudo limpiar el historial de escaneos.', { cause: error });
+  }
+}
+
 export async function pruneOldScanLinks(retentionDays = 30): Promise<number> {
   const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
   try {

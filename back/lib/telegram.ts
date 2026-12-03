@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { isLinkAccessRestricted } from './scanner-core.ts';
 import type { MonitorRecord, ScanRecord } from '../types/linkpulse.ts';
 
 const TELEGRAM_API_BASE = 'https://api.telegram.org';
@@ -459,6 +460,19 @@ export async function pollTelegramStartUpdates(
   }
 }
 
+export function formatPeruDateTime(input: string | Date = new Date()): string {
+  const date = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(date.getTime())) return '—';
+  return `${date.toLocaleString('es-PE', {
+    timeZone: 'America/Lima',
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })} PET`;
+}
+
 export function formatOutageMessage(params: {
   name: string;
   url: string;
@@ -469,6 +483,7 @@ export function formatOutageMessage(params: {
   const statusText = params.httpStatus ? `HTTP ${params.httpStatus}` : 'Sin respuesta';
   return [
     `<b>[CAÍDA DETECTADA] ${escapeTelegramHtml(params.name)}</b>`,
+    `Hora: <b>${formatPeruDateTime()}</b>`,
     `URL: <code>${escapeTelegramHtml(params.url)}</code>`,
     `Estado: <b>${escapeTelegramHtml(statusText)}</b> (${params.latencyMs} ms)`,
     `Detalle: ${escapeTelegramHtml(params.errorDetail)}`,
@@ -485,6 +500,7 @@ export function formatRecoveryMessage(params: {
 }): string {
   return [
     `<b>[SITIO RECUPERADO] ${escapeTelegramHtml(params.name)}</b>`,
+    `Hora: <b>${formatPeruDateTime()}</b>`,
     `URL: <code>${escapeTelegramHtml(params.url)}</code>`,
     `Estado: <b>HTTP ${params.httpStatus ?? 200} OK</b> (${params.latencyMs} ms)`,
     `Tiempo fuera de línea: <b>${escapeTelegramHtml(formatDowntimeHuman(params.downtimeSeconds))}</b>`,
@@ -500,6 +516,7 @@ export function formatSslExpiringMessage(params: {
 }): string {
   return [
     `<b>[ALERTA SSL] ${escapeTelegramHtml(params.name)}</b>`,
+    `Hora: <b>${formatPeruDateTime()}</b>`,
     `URL: <code>${escapeTelegramHtml(params.url)}</code>`,
     `Vigencia restante: <b>${params.daysRemaining} días</b>`,
     `Emisor: ${escapeTelegramHtml(params.issuer || 'Desconocido')}`,
@@ -519,52 +536,120 @@ export function formatBrokenLinksMessage(params: {
     params.previousBroken !== null && params.brokenCount > params.previousBroken
       ? ` (+${params.brokenCount - params.previousBroken} nuevos)`
       : '';
+  const brokenPct =
+    params.totalLinks > 0 ? ((params.brokenCount / params.totalLinks) * 100).toFixed(1) : '0.0';
   return [
     `<b>[ENLACES ROTOS] ${escapeTelegramHtml(params.name)}</b>`,
+    `Hora: <b>${formatPeruDateTime()}</b>`,
     `URL: <code>${escapeTelegramHtml(params.url)}</code>`,
-    `Enlaces rotos: <b>${params.brokenCount}/${params.totalLinks}</b>${escapeTelegramHtml(deltaText)}`,
+    `Enlaces rotos: <b>${brokenPct}%</b> (${params.brokenCount}/${params.totalLinks})${escapeTelegramHtml(deltaText)}`,
     `Índice de salud: <b>${params.healthScore}/100</b>`,
     `Auditoría continua · LinkPulse`,
   ].join('\n');
 }
 
-export function formatHealthDigestMessage(monitors: MonitorRecord[]): string {
+export function formatHealthDigestMessage(
+  monitors: MonitorRecord[],
+  recentScans: ScanRecord[] = [],
+): string {
   const total = monitors.length;
   const up = monitors.filter((m) => m.status === 'UP').length;
   const down = monitors.filter((m) => m.status === 'DOWN').length;
   const paused = monitors.filter((m) => m.is_paused).length;
-  const lines = [
-    `<b>[RESUMEN DE SALUD] LinkPulse</b>`,
-    `Sitios monitoreados: <b>${total}</b> (${up} UP · ${down} DOWN · ${paused} Pausados)`,
-    '',
-  ];
 
-  for (const m of monitors.slice(0, 12)) {
-    const score = m.last_health_score !== null ? ` · Salud ${m.last_health_score}/100` : '';
-    const ssl = m.last_ssl_days !== null ? ` · SSL ${m.last_ssl_days}d` : '';
-    const broken = m.last_broken_links !== null ? ` · Rotos ${m.last_broken_links}` : '';
-    lines.push(
-      `• <b>${escapeTelegramHtml(m.name)}</b> [${escapeTelegramHtml(m.status)}]${escapeTelegramHtml(score + broken + ssl)}`,
+  const latestBySite = new Map<string, ScanRecord>();
+  for (const scan of recentScans) {
+    if (scan.status !== 'COMPLETED') continue;
+    const key = scan.target_url.trim();
+    if (!latestBySite.has(key)) {
+      latestBySite.set(key, scan);
+    }
+  }
+  const scannedSites = Array.from(latestBySite.values());
+
+  const lines = [`<b>[RESUMEN LINKPULSE]</b> · ${formatPeruDateTime()}`, ''];
+
+  lines.push(`<b>Monitores 24/7 (${total})</b>`);
+  if (total > 0) {
+    lines.push(`Estado: <b>${up} UP</b> · ${down} DOWN · ${paused} Pausados`);
+    for (const m of monitors.slice(0, 8)) {
+      const score = m.last_health_score !== null ? ` · Salud ${m.last_health_score}/100` : '';
+      const ssl = m.last_ssl_days !== null ? ` · SSL ${m.last_ssl_days}d` : '';
+      const broken = m.last_broken_links !== null ? ` · Rotos ${m.last_broken_links}` : '';
+      const checkedAt = m.last_checked_at ? ` · ${formatPeruDateTime(m.last_checked_at)}` : '';
+      lines.push(
+        `• <b>${escapeTelegramHtml(m.name)}</b> [${escapeTelegramHtml(m.status)}]${escapeTelegramHtml(score + broken + ssl + checkedAt)}`,
+      );
+    }
+    if (monitors.length > 8) {
+      lines.push(`… y ${monitors.length - 8} monitor(es) adicional(es).`);
+    }
+  } else {
+    lines.push('Sin monitores configurados.');
+  }
+
+  lines.push('');
+  lines.push(`<b>Escaneos recientes (${scannedSites.length} sitio${scannedSites.length === 1 ? '' : 's'})</b>`);
+
+  if (scannedSites.length > 0) {
+    const avgHealth = Math.round(
+      scannedSites.reduce((acc, s) => acc + s.metrics.health_score, 0) / scannedSites.length,
     );
+    const totalLinksChecked = scannedSites.reduce((acc, s) => acc + s.metrics.total_links, 0);
+    const totalBroken = scannedSites.reduce((acc, s) => acc + s.metrics.broken_links, 0);
+    const totalBrokenPct =
+      totalLinksChecked > 0 ? ((totalBroken / totalLinksChecked) * 100).toFixed(1) : '0.0';
+
+    lines.push(
+      `Promedio: Salud <b>${avgHealth}/100</b> · Enlaces: <b>${totalLinksChecked}</b> · Rotos: <b>${totalBrokenPct}%</b> (${totalBroken})`,
+    );
+
+    for (const s of scannedSites.slice(0, 10)) {
+      const links = s.links || [];
+      const restricted = links.filter((l) => isLinkAccessRestricted(l)).length;
+      const trulyBroken =
+        links.length > 0
+          ? links.filter((l) => l.is_broken && !isLinkAccessRestricted(l)).length
+          : s.metrics.broken_links;
+      const siteTotal = links.length || s.metrics.total_links;
+      const valid = Math.max(0, siteTotal - trulyBroken - restricted);
+      const validPct = siteTotal > 0 ? ((valid / siteTotal) * 100).toFixed(1) : '0.0';
+      const sslText =
+        s.ssl?.is_https && s.ssl.is_valid && s.ssl.days_remaining !== null
+          ? ` · SSL ${s.ssl.days_remaining}d`
+          : '';
+      const restrText = restricted > 0 ? ` · ${restricted} restr.` : '';
+      const modeTag = s.metrics.scan_mode === 'deep' ? 'Profundo' : 'Rápido';
+      const horaPe = formatPeruDateTime(s.created_at);
+
+      lines.push(`• <code>${escapeTelegramHtml(s.target_url.slice(0, 65))}</code>`);
+      lines.push(
+        `  ${escapeTelegramHtml(modeTag)} · ${horaPe} · Salud <b>${s.metrics.health_score}/100</b> · <b>${validPct}% OK</b> (${valid}/${siteTotal})${escapeTelegramHtml(restrText + sslText)}`,
+      );
+    }
+
+    if (scannedSites.length > 10) {
+      lines.push(`… y ${scannedSites.length - 10} sitio(s) escaneado(s) adicional(es).`);
+    }
+  } else {
+    lines.push('Aún no tienes sitios auditados en tu cuenta.');
   }
 
-  if (monitors.length > 12) {
-    lines.push(`… y ${monitors.length - 12} sitio(s) adicional(es).`);
-  }
-
-  return lines.join('\n');
+  return lines.join('\n').slice(0, 4000);
 }
 
 export function formatWorkerAlertMessage(workerId: string, status: 'up' | 'down'): string {
   if (status === 'down') {
     return [
       `<b>[WORKER CAÍDO] ${escapeTelegramHtml(workerId)}</b>`,
+      `Hora: <b>${formatPeruDateTime()}</b>`,
       `Estado Prometheus: <b>up == 0</b>`,
       `El worker dejó de procesar la cola de auditorías. Verifica el panel de Observabilidad.`,
     ].join('\n');
   }
   return [
     `<b>[WORKER RECUPERADO] ${escapeTelegramHtml(workerId)}</b>`,
+    `Hora: <b>${formatPeruDateTime()}</b>`,
     `Estado Prometheus: <b>up == 1</b>`,
     `El worker retomó el procesamiento normal en LinkPulse.`,
   ].join('\n');
@@ -577,28 +662,72 @@ export function formatManualScanReportMessage(scan: ScanRecord): string {
       ? `Válido (${scan.ssl.days_remaining} días restantes)`
       : `Inválido (${scan.ssl.error_message || 'Error TLS'})`;
 
-  const brokenSample = scan.links
-    .filter((l) => l.is_broken)
-    .slice(0, 5)
-    .map(
-      (l) =>
-        `  - <code>${escapeTelegramHtml(l.url.slice(0, 80))}</code> (${escapeTelegramHtml(
-          l.status_code !== null ? `HTTP ${l.status_code}` : l.error_detail || 'Error',
-        )})`,
-    );
+  const links = scan.links || [];
+  const restrictedList = links.filter((l) => isLinkAccessRestricted(l));
+  const brokenList = links.filter((l) => l.is_broken && !isLinkAccessRestricted(l));
+  const validList = links.filter((l) => !l.is_broken && !isLinkAccessRestricted(l));
+  const totalCount = links.length > 0 ? links.length : scan.metrics.total_links;
+  const brokenCount = links.length > 0 ? brokenList.length : scan.metrics.broken_links;
+  const restrictedCount = restrictedList.length;
+  const validCount =
+    links.length > 0 ? validList.length : Math.max(0, totalCount - brokenCount);
 
+  const pct = (count: number) =>
+    totalCount > 0 ? `${((count / totalCount) * 100).toFixed(1)}%` : '0.0%';
+
+  const measured = links.filter((l) => l.response_time_ms > 0);
+  const avgLinkMs =
+    measured.length > 0
+      ? Math.round(measured.reduce((acc, l) => acc + l.response_time_ms, 0) / measured.length)
+      : 0;
+
+  const hsts = scan.security_headers['Strict-Transport-Security'] ? 'OK' : 'No';
+  const xfo = scan.security_headers['X-Frame-Options'] ? 'OK' : 'No';
+  const xcto = scan.security_headers['X-Content-Type-Options'] ? 'OK' : 'No';
+
+  const typeCounts = new Map<string, number>();
+  for (const l of links) {
+    const label =
+      l.tag_type === 'a'
+        ? 'Enlaces'
+        : l.tag_type === 'img'
+          ? 'Imágenes'
+          : l.tag_type === 'sitemap'
+            ? 'Sitemap'
+            : 'JS/CSS';
+    typeCounts.set(label, (typeCounts.get(label) ?? 0) + 1);
+  }
+  const typeSummary = Array.from(typeCounts.entries())
+    .map(([label, count]) => `${label}: <b>${pct(count)}</b> (${count})`)
+    .join(' · ');
+
+  const modeLabel = scan.metrics.scan_mode === 'deep' ? 'Profundo' : 'Rápido';
   const lines = [
-    `<b>[REPORTE DE AUDITORÍA] LinkPulse</b>`,
+    `<b>[RESUMEN DE ENLACES ESCANEADOS] LinkPulse</b>`,
+    `Hora: <b>${formatPeruDateTime(scan.completed_at || scan.created_at)}</b>`,
     `Sitio: <code>${escapeTelegramHtml(scan.target_url)}</code>`,
-    `Índice de salud: <b>${scan.metrics.health_score}/100</b>`,
-    `Enlaces: <b>${scan.metrics.broken_links} rotos</b> de ${scan.metrics.total_links} (${scan.metrics.broken_ratio_pct.toFixed(1)}%)`,
-    `SSL/TLS: ${escapeTelegramHtml(sslText)}`,
-    `Duración: ${scan.metrics.scan_duration_ms ?? 0} ms`,
+    `Modo: <b>${modeLabel}</b> · Salud: <b>${scan.metrics.health_score}/100</b>`,
+    '',
+    `<b>Resultados (${totalCount} analizados):</b>`,
+    `• Operativos: <b>${pct(validCount)}</b> (${validCount})`,
+    `• Rotos: <b>${pct(brokenCount)}</b> (${brokenCount})`,
   ];
 
-  if (brokenSample.length > 0) {
-    lines.push('', '<b>Muestra de enlaces rotos:</b>', ...brokenSample);
+  if (restrictedCount > 0) {
+    lines.push(`• Restringidos: <b>${pct(restrictedCount)}</b> (${restrictedCount})`);
   }
 
-  return lines.join('\n');
+  if (typeSummary) {
+    lines.push(`• Por tipo: ${typeSummary}`);
+  }
+
+  lines.push(
+    '',
+    `<b>Seguridad y rendimiento:</b>`,
+    `• SSL/TLS: ${escapeTelegramHtml(sslText)}`,
+    `• Cabeceras: HSTS ${hsts} · XFO ${xfo} · XCTO ${xcto}`,
+    `• Duración: ${scan.metrics.scan_duration_ms ?? 0} ms${avgLinkMs > 0 ? ` · Prom/enlace: ${avgLinkMs} ms` : ''}`,
+  );
+
+  return lines.join('\n').slice(0, 4000);
 }

@@ -12,6 +12,10 @@ import {
   isPrivateOrReservedIp,
   validateScanUrl,
 } from './scanner-core';
+import {
+  formatHealthDigestMessage,
+  formatManualScanReportMessage,
+} from './telegram';
 import type { ScanRecord } from '../types/linkpulse';
 
 test('anti-SSRF blocks private, loopback, and cloud metadata IP addresses', () => {
@@ -286,5 +290,67 @@ test('analyzeLinkContext dissects URL, computes latency delta, and builds safe c
   assert.equal(ctx.latencyDeltaMs, 10);
   assert.equal(ctx.severity, 'critical');
   assert.ok(ctx.curlCommand.includes('curl -I -L --max-time 5'));
+});
+
+test('Telegram digest and manual report summarize scanned links accurately', () => {
+  const scan: ScanRecord = {
+    job_id: 'j-tg-1',
+    target_url: 'https://example.com/',
+    status: 'COMPLETED',
+    source: 'worker',
+    cache_hit: false,
+    worker_id: 'scanner-worker-1',
+    metrics: {
+      total_links: 3,
+      valid_links: 1,
+      broken_links: 1,
+      broken_ratio_pct: 33.3,
+      health_score: 72,
+      scan_duration_ms: 420,
+      scan_mode: 'deep',
+    },
+    security_headers: {
+      'Strict-Transport-Security': 'max-age=31536000',
+      'X-Frame-Options': null,
+      'X-Content-Type-Options': 'nosniff',
+    },
+    ssl: {
+      hostname: 'example.com',
+      is_https: true,
+      is_valid: true,
+      days_remaining: 45,
+      issuer: 'Let\'s Encrypt',
+      subject: 'example.com',
+      not_after: '2027-01-01T00:00:00Z',
+      error_message: null,
+    },
+    links: [
+      { url: 'https://example.com/ok', tag_type: 'a', status_code: 200, is_broken: false, response_time_ms: 35, error_detail: null },
+      { url: 'https://example.com/broken', tag_type: 'a', status_code: 404, is_broken: true, response_time_ms: 55, error_detail: 'HTTP 404' },
+      { url: 'https://example.com/private', tag_type: 'a', status_code: 403, is_broken: true, access_restricted: true, response_time_ms: 30, error_detail: 'HTTP 403' },
+    ],
+    error_message: null,
+    created_at: '2026-12-03T12:00:00.000Z',
+    completed_at: '2026-12-03T12:00:01.000Z',
+  };
+
+  const digest = formatHealthDigestMessage([], [scan]);
+  assert.ok(digest.includes('[RESUMEN LINKPULSE]'));
+  assert.ok(digest.includes('PET'));
+  assert.ok(digest.includes('Escaneos recientes (1 sitio)'));
+  assert.ok(digest.includes('https://example.com/'));
+  assert.ok(digest.includes('<b>33.3% OK</b> (1/3)'));
+  assert.ok(digest.includes('1 restr.'));
+
+  const report = formatManualScanReportMessage(scan);
+  assert.ok(report.includes('[RESUMEN DE ENLACES ESCANEADOS]'));
+  assert.ok(report.includes('Hora: <b>'));
+  assert.ok(report.includes('PET</b>'));
+  assert.ok(report.includes('Operativos: <b>33.3%</b> (1)'));
+  assert.ok(report.includes('Rotos: <b>33.3%</b> (1)'));
+  assert.ok(report.includes('Restringidos: <b>33.3%</b> (1)'));
+  assert.ok(report.includes('HSTS OK · XFO No · XCTO OK'));
+  assert.ok(!report.includes('https://example.com/broken'));
+  assert.ok(!report.includes('https://example.com/ok'));
 });
 

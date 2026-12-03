@@ -50,6 +50,28 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+const LOCAL_AUTH_TOKEN_STORAGE_KEY = 'linkpulse-auth-token';
+
+function readStoredLocalToken(): string | null {
+  try {
+    const val = window.localStorage.getItem(LOCAL_AUTH_TOKEN_STORAGE_KEY);
+    return val && val.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredLocalToken(token: string | null): void {
+  try {
+    if (token) {
+      window.localStorage.setItem(LOCAL_AUTH_TOKEN_STORAGE_KEY, token);
+    } else {
+      window.localStorage.removeItem(LOCAL_AUTH_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage access errors (e.g. private browsing restrictions)
+  }
+}
 
 function mapFirebaseUser(fbUser: FirebaseUser): AuthUser {
   return {
@@ -78,8 +100,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  // Local password-auth Bearer token is held strictly in JS memory (never localStorage/sessionStorage)
-  const localTokenRef = useRef<string | null>(null);
+  // Persist local password-auth Bearer token in localStorage so sessions survive page reloads
+  const localTokenRef = useRef<string | null>(readStoredLocalToken());
   const firebaseUserRef = useRef<FirebaseUser | null>(null);
 
   const clearAuthError = useCallback(() => setAuthError(null), []);
@@ -116,6 +138,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!res.ok) {
         if (res.status === 401 && localTokenRef.current) {
           localTokenRef.current = null;
+          writeStoredLocalToken(null);
           setUser(null);
           setAccount(null);
         }
@@ -133,11 +156,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [authorizedFetch]);
 
   useEffect(() => {
+    let active = true;
+    const storedToken = localTokenRef.current;
+
+    if (storedToken) {
+      void refreshAccount().finally(() => {
+        if (active) setAuthLoading(false);
+      });
+    }
+
     const unsubscribe = onAuthStateChanged(auth, async (nextFbUser) => {
       firebaseUserRef.current = nextFbUser;
       // If a local password session is active, do not override it when Firebase reports null
       if (localTokenRef.current) {
-        setAuthLoading(false);
+        if (active) setAuthLoading(false);
         return;
       }
 
@@ -149,9 +181,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(null);
         setAccount(null);
       }
-      setAuthLoading(false);
+      if (active) setAuthLoading(false);
     });
-    return () => unsubscribe();
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, [refreshAccount]);
 
   const signInWithGoogle = useCallback(async (): Promise<boolean> => {
@@ -160,6 +195,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const credential = await signInWithPopup(auth, googleAuthProvider);
       localTokenRef.current = null;
+      writeStoredLocalToken(null);
       firebaseUserRef.current = credential.user;
       setUser(mapFirebaseUser(credential.user));
       await refreshAccount();
@@ -203,6 +239,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         firebaseUserRef.current = null;
         localTokenRef.current = data.token as string;
+        writeStoredLocalToken(data.token as string);
         const acc = data.account as UserAccountSummary;
         setAccount(acc);
         setUser(mapLocalAccountToUser(acc));
@@ -252,6 +289,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         firebaseUserRef.current = null;
         localTokenRef.current = data.token as string;
+        writeStoredLocalToken(data.token as string);
         const acc = data.account as UserAccountSummary;
         setAccount(acc);
         setUser(mapLocalAccountToUser(acc));
@@ -271,6 +309,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuthError(null);
     const activeLocalToken = localTokenRef.current;
     localTokenRef.current = null;
+    writeStoredLocalToken(null);
     if (activeLocalToken) {
       try {
         await fetch('/api/auth/logout', {

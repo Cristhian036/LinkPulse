@@ -25,11 +25,12 @@ function isEditableElement(target: EventTarget | null): boolean {
 
 export default function App() {
   const { theme, isDark, setTheme } = useTheme();
-  const { user, authorizedFetch } = useAuth();
+  const { user, authLoading, authorizedFetch } = useAuth();
   const [showHome, setShowHome] = useState(true);
   const [activeTab, setActiveTab] = useState<ActiveTab>('scanner');
   const [authReturnTab, setAuthReturnTab] = useState<ActiveTab>('profile');
   const [mobileOpen, setMobileOpen] = useState(false);
+  const hasAutoEnteredRef = useRef(false);
 
   const [urlInput, setUrlInput] = useState('');
   const [maxLinks, setMaxLinks] = useState<ScanLinkLimitOption>(100);
@@ -81,6 +82,16 @@ export default function App() {
     }, 2500);
     return () => window.clearInterval(timer);
   }, [history, refreshHistory]);
+
+  useEffect(() => {
+    if (!authLoading && user && !hasAutoEnteredRef.current) {
+      hasAutoEnteredRef.current = true;
+      setShowHome(false);
+      setActiveTab('scanner');
+    } else if (!authLoading && !user) {
+      hasAutoEnteredRef.current = false;
+    }
+  }, [authLoading, user]);
 
   useEffect(() => {
     if (user && (activeTab === 'login' || activeTab === 'register')) {
@@ -319,6 +330,38 @@ export default function App() {
     [authorizedFetch, user],
   );
 
+  const handleClearHistory = useCallback(
+    async (targetUrl?: string): Promise<boolean> => {
+      try {
+        const endpoint = targetUrl
+          ? `/api/scans?target_url=${encodeURIComponent(targetUrl)}`
+          : '/api/scans';
+        const res = await authorizedFetch(endpoint, { method: 'DELETE' });
+        if (!res.ok) return false;
+
+        if (targetUrl) {
+          setHistory((prev) => prev.filter((item) => item.target_url.trim() !== targetUrl.trim()));
+          setCurrentScan((prev) => {
+            if (prev && prev.target_url.trim() === targetUrl.trim()) {
+              stopPolling();
+              return null;
+            }
+            return prev;
+          });
+        } else {
+          stopPolling();
+          setHistory([]);
+          setCurrentScan(null);
+          setErrorMsg(null);
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [authorizedFetch, stopPolling],
+  );
+
   const handleDownloadCsv = useCallback(
     async (jobId: string) => {
       try {
@@ -369,6 +412,7 @@ export default function App() {
         history={history}
         activeJobId={currentScan?.job_id ?? null}
         onSelectScan={handleSelectScan}
+        onClearHistory={() => handleClearHistory()}
         mobileOpen={mobileOpen}
         onCloseMobile={() => setMobileOpen(false)}
         theme={theme}
@@ -415,6 +459,7 @@ export default function App() {
               history={history}
               activeJobId={currentScan?.job_id ?? null}
               onRefresh={() => void refreshHistory()}
+              onClearHistory={handleClearHistory}
               onGoToScanner={() => setActiveTab('scanner')}
               onGoToMonitors={() => setActiveTab('monitors')}
               onMonitorUrl={handleMonitorUrlFromScanner}

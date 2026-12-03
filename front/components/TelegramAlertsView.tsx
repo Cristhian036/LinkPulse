@@ -452,7 +452,7 @@ export function TelegramAlertsView({ onGoToScanner, onOpenAuth }: TelegramAlerts
       }
       setFeedback({
         type: 'ok',
-        text: `Resumen de salud enviado a Telegram (${data.monitors_included} sitio${data.monitors_included === 1 ? '' : 's'}).`,
+        text: `Resumen enviado a Telegram (${data.monitors_included} monitor${data.monitors_included === 1 ? '' : 'es'} · ${data.scans_included ?? 0} escaneo${(data.scans_included ?? 0) === 1 ? '' : 's'}).`,
       });
       await Promise.all([refreshAccount(), loadDeliveries()]);
     } finally {
