@@ -1,4 +1,23 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      TZ: America/Lima
+      PGTZ: America/Lima
+      POSTGRES_USER: ${SQL_USER:-postgres}
+      POSTGRES_PASSWORD: ${SQL_PASSWORD:-linkpulse_secret}
+      POSTGRES_DB: ${SQL_DB_NAME:-linkpulse}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks:
+      - internal_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SQL_USER:-postgres} -d ${SQL_DB_NAME:-linkpulse}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   linkpulse-web:
     build:
       context: ..
@@ -10,6 +29,7 @@ services:
       TZ: America/Lima
       NODE_ENV: production
       PORT: "3000"
+      SQL_HOST: postgres
       REDIS_URL: redis://redis:6379/0
       PROMETHEUS_URL: http://prometheus:9090
     ports:
@@ -18,6 +38,8 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     depends_on:
+      postgres:
+        condition: service_healthy
       redis:
         condition: service_healthy
     networks:
@@ -108,5 +130,6 @@ networks:
     driver: bridge
 
 volumes:
+  pg_data:
   redis_data:
   prometheus_data:

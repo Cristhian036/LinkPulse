@@ -24,4 +24,4 @@ COPY --from=builder /app/tsconfig.json ./tsconfig.json
 
 EXPOSE 3000
 
-CMD ["npx", "tsx", "back/server.ts"]
+CMD ["sh", "-c", "npx drizzle-kit push --config=back/db/drizzle.config.ts --force && exec npx tsx back/server.ts"]
