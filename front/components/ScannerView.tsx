@@ -16,10 +16,12 @@ import {
   Layers,
   Lock,
   Minus,
+  Network,
   Radar,
   Search,
   Send,
   ShieldCheck,
+  Table2,
   X,
   Zap,
 } from 'lucide-react';
@@ -51,6 +53,7 @@ import {
 } from '../lib/scan-summary';
 import { LinkDetailDrawer } from './LinkDetailDrawer';
 import { ScanHistoryCharts } from './ScanHistoryCharts';
+import { SiteMapView } from './SiteMapView';
 import {
   GroupInfiniteRow,
   TableInfiniteFooter,
@@ -435,6 +438,7 @@ export function ScannerView({
   const { user } = useAuth();
   const [filter, setFilter] = useState<LinkFilter>('all');
   const [tagFilter, setTagFilter] = useState<TagFilter>('all');
+  const [linksViewMode, setLinksViewMode] = useState<'table' | 'map'>('table');
   const [groupMode, setGroupMode] = useState<GroupMode>('status');
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [searchQuery, setSearchQuery] = useState('');
@@ -1561,7 +1565,38 @@ export function ScannerView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 w-full md:w-auto shrink-0">
-                  {hasActiveFilters && (
+                  <div
+                    className="inline-flex items-center gap-0.5 p-0.5 bg-zinc-100 dark:bg-[#18181B] border border-zinc-200 dark:border-zinc-800 rounded-md"
+                    role="group"
+                    aria-label="Modo de visualización de enlaces"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setLinksViewMode('table')}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded transition-colors ${
+                        linksViewMode === 'table'
+                          ? 'bg-white dark:bg-[#27272A] text-zinc-900 dark:text-zinc-100 shadow-xs'
+                          : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
+                      }`}
+                    >
+                      <Table2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Tabla</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLinksViewMode('map')}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded transition-colors ${
+                        linksViewMode === 'map'
+                          ? 'bg-white dark:bg-[#27272A] text-zinc-900 dark:text-zinc-100 shadow-xs'
+                          : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
+                      }`}
+                    >
+                      <Network className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Mapa del sitio</span>
+                    </button>
+                  </div>
+
+                  {linksViewMode === 'table' && hasActiveFilters && (
                     <button
                       type="button"
                       onClick={resetTableFilters}
@@ -1571,6 +1606,7 @@ export function ScannerView({
                     </button>
                   )}
 
+                  {linksViewMode === 'table' && (
                   <div className="relative flex-1 sm:flex-none w-full sm:w-56">
                     <Search
                       className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -1585,9 +1621,12 @@ export function ScannerView({
                       className="pl-8 pr-3 py-1.5 text-xs bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-zinc-800 rounded-md text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none focus:border-amber-500 w-full transition-colors"
                     />
                   </div>
+                  )}
                 </div>
               </div>
 
+              {linksViewMode === 'table' && (
+              <>
               {/* Row 1: Status filter (left) + Grouping selector (right) */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div
@@ -1714,8 +1753,19 @@ export function ScannerView({
                   {allGroupsExpanded ? 'Colapsar todo' : 'Expandir todo'}
                 </button>
               </div>
+              </>
+              )}
             </div>
 
+            {linksViewMode === 'map' ? (
+              <SiteMapView
+                scan={currentScan}
+                links={links}
+                selectedLink={selectedLink}
+                onSelectLink={setSelectedLink}
+              />
+            ) : (
+            <>
             {/* Mobile Cards List (< md) */}
             <div className="md:hidden divide-y divide-zinc-200 dark:divide-zinc-800">
               {filteredLinks.length === 0 ? (
@@ -2300,6 +2350,8 @@ export function ScannerView({
                 onShowAll={() => setVisibleGroupsCount(groupedLinks.length)}
                 onScrollToTop={scrollToTableTop}
               />
+            )}
+            </>
             )}
           </div>
           )}
