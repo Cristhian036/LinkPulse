@@ -44,6 +44,11 @@ import type {
 } from '../../back/types/linkpulse';
 import { resolveScanDiagnostic } from '../../back/lib/scan-diagnostics';
 import { isLinkAccessRestricted } from '../../back/lib/scanner-core';
+import {
+  getHumanOriginLabel,
+  getSpeedRating,
+  SECURITY_HEADER_META,
+} from '../lib/scan-summary';
 import { LinkDetailDrawer } from './LinkDetailDrawer';
 import { ScanHistoryCharts } from './ScanHistoryCharts';
 import {
@@ -242,6 +247,7 @@ interface ScannerViewProps {
   preflightDiagnostic: ScanDiagnostic | null;
   isDark: boolean;
   hideSearchForm?: boolean;
+  sectionMode?: 'full' | 'summary' | 'links';
 }
 
 const SECURITY_HEADERS = [
@@ -424,6 +430,7 @@ export function ScannerView({
   preflightDiagnostic,
   isDark,
   hideSearchForm = false,
+  sectionMode = 'full',
 }: ScannerViewProps) {
   const { user } = useAuth();
   const [filter, setFilter] = useState<LinkFilter>('all');
@@ -1150,6 +1157,8 @@ export function ScannerView({
       {/* Completed Scan Results */}
       {currentScan && currentScan.status === 'COMPLETED' && (
         <section className="space-y-5" aria-label="Resultados del escaneo">
+          {sectionMode !== 'links' && (
+            <>
           {/* Result Header Strip */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-zinc-200 dark:border-zinc-800">
             <div className="min-w-0">
@@ -1160,29 +1169,37 @@ export function ScannerView({
               )}
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400 mt-1 font-mono tabular-nums">
                 <span
+                  title={`Origen técnico: ${currentScan.worker_id || 'scanner-worker'} · Job ${currentScan.job_id}`}
                   className={
                     currentScan.cache_hit
                       ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
                       : 'text-amber-700 dark:text-amber-400 font-semibold'
                   }
                 >
-                  {currentScan.cache_hit
-                    ? 'Cache HIT · Redis TTL 1m'
-                    : `Worker · ${currentScan.worker_id || 'scanner-worker'}`}
+                  {getHumanOriginLabel(currentScan)}
                 </span>
                 <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">
-                  /
+                  ·
                 </span>
-                <span>Job {currentScan.job_id.slice(0, 8)}</span>
+                <span>
+                  {new Date(currentScan.created_at).toLocaleString('es-PE', {
+                    timeZone: 'America/Lima',
+                    day: '2-digit',
+                    month: 'short',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: false,
+                  })}
+                </span>
                 {!hideSearchForm && (
                   <>
                     <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">
-                      /
+                      ·
                     </span>
-                    <span>
-                      Tiempo total:{' '}
+                    <span title="Duración real de toda la auditoría en paralelo (descarga, SSL y verificación)">
+                      Duración total:{' '}
                       {currentScan.metrics.scan_duration_ms
-                        ? `${(currentScan.metrics.scan_duration_ms / 1000).toFixed(2)}s (${currentScan.metrics.scan_duration_ms} ms)`
+                        ? `${(currentScan.metrics.scan_duration_ms / 1000).toFixed(2)}s`
                         : '0 ms'}
                     </span>
                     {links.length > 0 && (() => {
@@ -1194,10 +1211,10 @@ export function ScannerView({
                       return (
                         <>
                           <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">
-                            /
+                            ·
                           </span>
                           <span title="Promedio de tiempo de respuesta HTTP individual por cada enlace verificado">
-                            Latencia prom.: {avgMs} ms
+                            Velocidad enlace: {avgMs} ms ({getSpeedRating(avgMs).label})
                           </span>
                         </>
                       );
@@ -1255,10 +1272,11 @@ export function ScannerView({
               <button
                 type="button"
                 onClick={() => void onDownloadCsv(currentScan.job_id)}
+                title="Descargar reporte completo para Excel o CSV"
                 className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-zinc-700 dark:text-zinc-200 bg-white dark:bg-[#18181B] border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 rounded-md transition-colors whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>CSV</span>
+                <span>Descargar CSV</span>
               </button>
             </div>
           </div>
@@ -1281,7 +1299,7 @@ export function ScannerView({
             {/* Cell 1: Health Score */}
             <div className="p-4 sm:p-5 bg-white dark:bg-[#111114] flex flex-col justify-between gap-2.5">
               <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-                Índice de Salud Web
+                Salud general del sitio
               </div>
               <div className="flex items-center justify-between gap-3">
                 <div
@@ -1299,7 +1317,7 @@ export function ScannerView({
                 <HealthScoreRing score={currentScan.metrics.health_score} isDark={isDark} />
               </div>
               <div className="text-[11px] text-zinc-500 dark:text-zinc-400 whitespace-nowrap truncate">
-                Enlaces 60% · SSL 25% · Cabeceras 15%
+                Enlaces 60% · Candado HTTPS 25% · Seguridad 15%
               </div>
             </div>
 
@@ -1315,7 +1333,7 @@ export function ScannerView({
               return (
                 <div className="p-4 sm:p-5 bg-white dark:bg-[#111114] flex flex-col justify-between gap-2.5">
                   <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-                    Porcentaje de Enlaces Rotos
+                    Enlaces con error
                   </div>
                   <div>
                     <div
@@ -1358,7 +1376,7 @@ export function ScannerView({
             {/* Cell 3: SSL/TLS */}
             <div className="p-4 sm:p-5 bg-white dark:bg-[#111114] flex flex-col justify-between gap-2.5">
               <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-                Certificado SSL/TLS
+                Candado HTTPS (SSL)
               </div>
               {!currentScan.ssl || !currentScan.ssl.is_https ? (
                 <>
@@ -1366,7 +1384,7 @@ export function ScannerView({
                     Solo HTTP
                   </div>
                   <div className="text-xs text-zinc-500 dark:text-zinc-400 leading-snug">
-                    Sin cifrado TLS en puerto 443
+                    Conexión sin cifrado HTTPS
                   </div>
                 </>
               ) : currentScan.ssl.is_valid && currentScan.ssl.days_remaining !== null ? (
@@ -1384,9 +1402,11 @@ export function ScannerView({
                   </div>
                   <div
                     className="text-xs text-zinc-500 dark:text-zinc-400 truncate"
-                    title={currentScan.ssl.issuer ?? ''}
+                    title={`Emisor: ${currentScan.ssl.issuer ?? 'Desconocido'}`}
                   >
-                    Emisor: {currentScan.ssl.issuer ?? 'Desconocido'}
+                    {currentScan.ssl.days_remaining < 15
+                      ? 'Vence pronto · renovar certificado'
+                      : `Activo · ${currentScan.ssl.issuer ?? 'Certificado válido'}`}
                   </div>
                 </>
               ) : (
@@ -1407,33 +1427,33 @@ export function ScannerView({
             {/* Cell 4: HTTP Security Headers */}
             <div className="p-4 sm:p-5 bg-white dark:bg-[#111114] flex flex-col justify-between gap-2.5">
               <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-                Cabeceras de Seguridad HTTP
+                Protecciones extra (HTTP)
               </div>
               <div className="text-2xl font-bold font-mono tabular-nums text-zinc-900 dark:text-zinc-100">
                 {SECURITY_HEADERS.filter((h) => Boolean(currentScan.security_headers[h])).length}
                 <span className="text-sm font-medium text-zinc-400 dark:text-zinc-500">/3</span>
               </div>
-              <ul className="space-y-1 text-[11px] font-mono">
+              <ul className="space-y-1 text-[11px]">
                 {SECURITY_HEADERS.map((header) => {
                   const present = Boolean(currentScan.security_headers[header]);
-                  const shortLabel =
-                    header === 'Strict-Transport-Security' ? 'HSTS' : header;
+                  const info = SECURITY_HEADER_META[header];
                   return (
                     <li
                       key={header}
-                      title={`${header}: ${currentScan.security_headers[header] ?? 'Ausente'}`}
+                      title={`${header}: ${currentScan.security_headers[header] ?? 'No configurada'} — ${info.hint}`}
                       className={`flex items-center gap-1.5 truncate ${
                         present
                           ? 'text-emerald-700 dark:text-emerald-400'
-                          : 'text-zinc-400 dark:text-zinc-600'
+                          : 'text-zinc-500 dark:text-zinc-400'
                       }`}
                     >
                       {present ? (
                         <Check className="w-3 h-3 shrink-0" aria-hidden="true" />
                       ) : (
-                        <Minus className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        <Minus className="w-3 h-3 shrink-0 opacity-60" aria-hidden="true" />
                       )}
-                      <span className="truncate">{shortLabel}</span>
+                      <span className="font-mono font-medium shrink-0">{info.short}</span>
+                      <span className="text-[10px] opacity-80 truncate">· {info.plainTitle}</span>
                     </li>
                   );
                 })}
@@ -1453,17 +1473,21 @@ export function ScannerView({
             return (
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
                 <div className="surface-panel rounded-lg p-3.5">
-                  <div className="text-zinc-500 dark:text-zinc-400">Tiempo total auditoría</div>
+                  <div className="text-zinc-500 dark:text-zinc-400">Duración real del escaneo</div>
                   <div className="text-lg font-mono font-semibold text-zinc-900 dark:text-zinc-100 mt-0.5 tabular-nums">
                     {currentScan.metrics.scan_duration_ms
                       ? `${(currentScan.metrics.scan_duration_ms / 1000).toFixed(2)}s`
                       : '—'}
                   </div>
+                  <div className="text-[11px] text-zinc-500">Carga + SSL + análisis paralelo</div>
                 </div>
                 <div className="surface-panel rounded-lg p-3.5">
-                  <div className="text-zinc-500 dark:text-zinc-400">Latencia prom. / enlace</div>
+                  <div className="text-zinc-500 dark:text-zinc-400">Velocidad prom. / enlace</div>
                   <div className="text-lg font-mono font-semibold text-amber-600 dark:text-amber-400 mt-0.5 tabular-nums">
                     {avgMs > 0 ? `${avgMs} ms` : '—'}
+                  </div>
+                  <div className="text-[11px] text-zinc-500">
+                    {avgMs > 0 ? getSpeedRating(avgMs).label : 'Sin medición'}
                   </div>
                 </div>
                 <div className="surface-panel rounded-lg p-3.5">
@@ -1471,12 +1495,14 @@ export function ScannerView({
                   <div className="text-lg font-mono font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5 tabular-nums">
                     {minMs > 0 ? `${minMs} ms` : '—'}
                   </div>
+                  <div className="text-[11px] text-zinc-500">Mínimo medido</div>
                 </div>
                 <div className="surface-panel rounded-lg p-3.5">
                   <div className="text-zinc-500 dark:text-zinc-400">Enlace más lento</div>
                   <div className="text-lg font-mono font-semibold text-zinc-900 dark:text-zinc-100 mt-0.5 tabular-nums">
                     {maxMs > 0 ? `${maxMs} ms` : '—'}
                   </div>
+                  <div className="text-[11px] text-zinc-500">Máximo medido</div>
                 </div>
               </div>
             );
@@ -1488,8 +1514,11 @@ export function ScannerView({
               targetUrl={currentScan.target_url}
             />
           )}
+            </>
+          )}
 
           {/* Interactive Inspected Links Table (Sortable + Multi-Filter + Intersection Observer Infinite Load) */}
+          {sectionMode !== 'summary' && (
           <div ref={tableSectionRef} className="surface-panel rounded-lg overflow-hidden">
             <div className="px-4 sm:px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex flex-col gap-3">
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -2273,6 +2302,7 @@ export function ScannerView({
               />
             )}
           </div>
+          )}
         </section>
       )}
 

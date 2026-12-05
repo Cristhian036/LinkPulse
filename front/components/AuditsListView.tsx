@@ -32,6 +32,7 @@ import type {
   ScanStatus,
 } from '../../back/types/linkpulse';
 import { useAuth } from '../contexts/AuthContext';
+import { getSpeedRating } from '../lib/scan-summary';
 import { ScannerView } from './ScannerView';
 
 interface AuditsListViewProps {
@@ -59,6 +60,7 @@ interface AuditsListViewProps {
 }
 
 type AuditFilter = 'all' | 'active' | 'completed' | 'failed';
+type AuditDetailTab = 'summary' | 'links' | 'timing';
 
 interface SiteAuditGroup {
   url: string;
@@ -133,6 +135,7 @@ export function AuditsListView({
   const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
   const [selectedRunJobId, setSelectedRunJobId] = useState<string | null>(null);
   const [selectedDetailMode, setSelectedDetailMode] = useState<ScanMode | null>(null);
+  const [detailTab, setDetailTab] = useState<AuditDetailTab>('summary');
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [busyClear, setBusyClear] = useState(false);
 
@@ -270,6 +273,7 @@ export function AuditsListView({
                 setSelectedUrl(null);
                 setSelectedRunJobId(null);
                 setSelectedDetailMode(null);
+                setDetailTab('summary');
               }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-[#141418] text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors shrink-0"
             >
@@ -297,6 +301,7 @@ export function AuditsListView({
                   setSelectedDetailMode('quick');
                   setSelectedRunJobId(quickRuns[0]?.job_id ?? null);
                 }}
+                title="Revisa la página principal y los enlaces visibles"
                 className={`px-2.5 py-1 rounded transition-colors disabled:opacity-40 ${
                   effectiveDetailMode === 'quick'
                     ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 font-medium'
@@ -312,6 +317,7 @@ export function AuditsListView({
                   setSelectedDetailMode('deep');
                   setSelectedRunJobId(deepRuns[0]?.job_id ?? null);
                 }}
+                title="Explora subpáginas internas y sitemaps completos"
                 className={`px-2.5 py-1 rounded transition-colors disabled:opacity-40 ${
                   effectiveDetailMode === 'deep'
                     ? 'bg-amber-500 text-zinc-950 font-semibold'
@@ -341,7 +347,130 @@ export function AuditsListView({
           </div>
         </div>
 
-        {/* Panel de Tiempos y Latencias de la URL */}
+        {activeRun.status === 'COMPLETED' && (
+          <div
+            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-[#141418]"
+            role="tablist"
+            aria-label="Secciones del reporte"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={detailTab === 'summary'}
+              onClick={() => setDetailTab('summary')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                detailTab === 'summary'
+                  ? 'bg-white dark:bg-[#27272A] text-zinc-900 dark:text-zinc-100 shadow-xs'
+                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+              }`}
+            >
+              Resumen
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={detailTab === 'links'}
+              onClick={() => setDetailTab('links')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                detailTab === 'links'
+                  ? 'bg-white dark:bg-[#27272A] text-zinc-900 dark:text-zinc-100 shadow-xs'
+                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+              }`}
+            >
+              Enlaces ({(activeRun.links || []).length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={detailTab === 'timing'}
+              onClick={() => setDetailTab('timing')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                detailTab === 'timing'
+                  ? 'bg-white dark:bg-[#27272A] text-zinc-900 dark:text-zinc-100 shadow-xs'
+                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+              }`}
+            >
+              Velocidad e historial
+            </button>
+          </div>
+        )}
+
+        {/* Resumen principal primero (para cualquier persona) */}
+        {(activeRun.status !== 'COMPLETED' || detailTab !== 'timing') && (
+          <ScannerView
+            urlInput={activeRun.target_url}
+            onUrlInputChange={() => undefined}
+            maxLinks={maxLinks}
+            onMaxLinksChange={onMaxLinksChange}
+            scanMode={scanMode}
+            onScanModeChange={onScanModeChange}
+            onSubmitScan={onSubmitScan}
+            currentScan={activeRun}
+            history={modeRuns}
+            onSelectScan={(run) => setSelectedRunJobId(run.job_id)}
+            onMonitorUrl={onMonitorUrl}
+            onSendScanToTelegram={onSendScanToTelegram}
+            onDownloadCsv={onDownloadCsv}
+            isSubmitting={isSubmitting}
+            isPolling={isRunActive || isPolling}
+            errorMsg={activeRun.error_message}
+            preflightDiagnostic={null}
+            isDark={isDark}
+            hideSearchForm
+            sectionMode={
+              activeRun.status !== 'COMPLETED'
+                ? 'full'
+                : detailTab === 'links'
+                  ? 'links'
+                  : 'summary'
+            }
+          />
+        )}
+
+        {/* Resumen rápido de velocidad al pie de la pestaña Resumen */}
+        {activeRun.status === 'COMPLETED' && detailTab === 'summary' && (
+          <div className="surface-panel rounded-lg px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-zinc-600 dark:text-zinc-300">
+              <span className="inline-flex items-center gap-1.5 font-medium text-zinc-900 dark:text-zinc-100">
+                <Timer className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
+                Velocidad de respuesta:
+              </span>
+              <span className="tabular-nums">
+                Duración real:{' '}
+                <strong>
+                  {activeRun.metrics?.scan_duration_ms
+                    ? `${(activeRun.metrics.scan_duration_ms / 1000).toFixed(2)}s`
+                    : '—'}
+                </strong>
+              </span>
+              <span className="tabular-nums">
+                Promedio por enlace:{' '}
+                <strong>
+                  {avgLinkMs > 0 ? `${avgLinkMs} ms (${getSpeedRating(avgLinkMs).label})` : '—'}
+                </strong>
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setDetailTab('links')}
+                className="px-3 py-1.5 font-medium rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-[#18181B] text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
+              >
+                Ver {(activeRun.links || []).length} enlaces
+              </button>
+              <button
+                type="button"
+                onClick={() => setDetailTab('timing')}
+                className="px-3 py-1.5 font-medium rounded-md text-amber-800 dark:text-amber-300 bg-amber-500/12 hover:bg-amber-500/20 transition-colors"
+              >
+                Ver velocidad e historial
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Panel de Tiempos y Latencias de la URL (solo en pestaña Velocidad e historial) */}
+        {activeRun.status === 'COMPLETED' && detailTab === 'timing' && (
         <section className="surface-panel rounded-lg p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
@@ -356,22 +485,24 @@ export function AuditsListView({
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
             <div className="p-3 rounded-md bg-zinc-50 dark:bg-[#0D0D10] border border-zinc-200 dark:border-zinc-800">
-              <div className="text-zinc-500 dark:text-zinc-400">Tiempo total auditoría</div>
+              <div className="text-zinc-500 dark:text-zinc-400">Duración real del escaneo</div>
               <div className="text-lg font-mono font-semibold text-zinc-900 dark:text-zinc-100 mt-0.5 tabular-nums">
                 {activeRun.metrics?.scan_duration_ms
                   ? `${(activeRun.metrics.scan_duration_ms / 1000).toFixed(2)}s`
                   : '—'}
               </div>
-              <div className="text-[11px] font-mono text-zinc-500 tabular-nums">
-                {activeRun.metrics?.scan_duration_ms ?? 0} ms
+              <div className="text-[11px] text-zinc-500 tabular-nums">
+                Carga + SSL + análisis en paralelo
               </div>
             </div>
             <div className="p-3 rounded-md bg-zinc-50 dark:bg-[#0D0D10] border border-zinc-200 dark:border-zinc-800">
-              <div className="text-zinc-500 dark:text-zinc-400">Latencia prom. / enlace</div>
+              <div className="text-zinc-500 dark:text-zinc-400">Velocidad prom. / enlace</div>
               <div className="text-lg font-mono font-semibold text-amber-600 dark:text-amber-400 mt-0.5 tabular-nums">
                 {avgLinkMs > 0 ? `${avgLinkMs} ms` : '—'}
               </div>
-              <div className="text-[11px] text-zinc-500">HTTP por petición</div>
+              <div className="text-[11px] text-zinc-500">
+                {avgLinkMs > 0 ? `${getSpeedRating(avgLinkMs).label} (por petición)` : 'Sin medición'}
+              </div>
             </div>
             <div className="p-3 rounded-md bg-zinc-50 dark:bg-[#0D0D10] border border-zinc-200 dark:border-zinc-800">
               <div className="text-zinc-500 dark:text-zinc-400">Enlace más rápido</div>
@@ -389,11 +520,11 @@ export function AuditsListView({
             </div>
           </div>
 
-          {timingChartData.length > 0 && (
+          {timingChartData.length > 1 ? (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
               <div>
                 <div className="text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-2">
-                  Tiempo total por auditoría (segundos)
+                  Duración por auditoría (segundos)
                 </div>
                 <div className="h-40 w-full">
                   <ResponsiveContainer width="100%" height="100%">
@@ -420,7 +551,7 @@ export function AuditsListView({
                       />
                       <Bar
                         dataKey="totalSec"
-                        name="Tiempo total (s)"
+                        name="Duración total (s)"
                         fill="#F59E0B"
                         radius={[4, 4, 0, 0]}
                         maxBarSize={56}
@@ -432,7 +563,7 @@ export function AuditsListView({
 
               <div>
                 <div className="text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-2">
-                  Latencia promedio por enlace (ms)
+                  Velocidad promedio por enlace (ms)
                 </div>
                 <div className="h-40 w-full">
                   <ResponsiveContainer width="100%" height="100%">
@@ -460,7 +591,7 @@ export function AuditsListView({
                       />
                       <Bar
                         dataKey="avgLinkMs"
-                        name="Latencia prom. (ms)"
+                        name="Velocidad prom. (ms)"
                         fill="#10B981"
                         radius={[4, 4, 0, 0]}
                         maxBarSize={56}
@@ -470,31 +601,13 @@ export function AuditsListView({
                 </div>
               </div>
             </div>
+          ) : (
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 pt-1">
+              Solo hay 1 auditoría registrada en este modo. Ejecuta al menos una segunda revisión para ver los gráficos comparativos de evolución.
+            </p>
           )}
         </section>
-
-        {/* Detalle de resultados y enlaces sin el formulario de URL */}
-        <ScannerView
-          urlInput={activeRun.target_url}
-          onUrlInputChange={() => undefined}
-          maxLinks={maxLinks}
-          onMaxLinksChange={onMaxLinksChange}
-          scanMode={scanMode}
-          onScanModeChange={onScanModeChange}
-          onSubmitScan={onSubmitScan}
-          currentScan={activeRun}
-          history={modeRuns}
-          onSelectScan={(run) => setSelectedRunJobId(run.job_id)}
-          onMonitorUrl={onMonitorUrl}
-          onSendScanToTelegram={onSendScanToTelegram}
-          onDownloadCsv={onDownloadCsv}
-          isSubmitting={isSubmitting}
-          isPolling={isRunActive || isPolling}
-          errorMsg={activeRun.error_message}
-          preflightDiagnostic={null}
-          isDark={isDark}
-          hideSearchForm
-        />
+        )}
       </div>
     );
   }

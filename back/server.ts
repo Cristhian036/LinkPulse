@@ -126,8 +126,8 @@ const ANONYMOUS_MAX_LINKS_PER_SCAN = 100;
 const AUTHENTICATED_MAX_LINKS_PER_SCAN = 10_000;
 const SAFETY_MAX_LINKS_PER_SCAN = AUTHENTICATED_MAX_LINKS_PER_SCAN;
 const CONCURRENCY_LIMIT = 20;
-const DEEP_VERIFY_CONCURRENCY = 6;
-const DEEP_PER_HOST_CONCURRENCY = 1;
+const DEEP_VERIFY_CONCURRENCY = 12;
+const DEEP_PER_HOST_CONCURRENCY = 6;
 const MAIN_PAGE_TIMEOUT_MS = 12_000;
 const LINK_TIMEOUT_MS = 5_000;
 const UPTIME_TIMEOUT_MS = 10_000;
@@ -874,7 +874,10 @@ async function discoverSitemapUrls(effectiveUrl: string, maxUrls: number): Promi
   }
 
   const candidateSitemaps: string[] = [];
-  const robotsTxt = await fetchTextSafe(`${origin}/robots.txt`, 4_500, 250_000);
+  const [robotsTxt, defaultSitemapXml] = await Promise.all([
+    fetchTextSafe(`${origin}/robots.txt`, 4_500, 250_000),
+    fetchTextSafe(`${origin}/sitemap.xml`, 4_500, 2_000_000),
+  ]);
   if (robotsTxt) {
     for (const smUrl of extractSitemapUrlsFromRobots(robotsTxt, origin)) {
       if (!smUrl.toLowerCase().endsWith('.gz')) {
@@ -883,6 +886,10 @@ async function discoverSitemapUrls(effectiveUrl: string, maxUrls: number): Promi
     }
   }
 
+  const prefetchedSitemaps = new Map<string, string | null>([
+    [`${origin}/sitemap.xml`, defaultSitemapXml && /<(?:urlset|sitemapindex)\b/i.test(defaultSitemapXml) ? defaultSitemapXml : null],
+  ]);
+
   if (candidateSitemaps.length === 0) {
     candidateSitemaps.push(`${origin}/sitemap.xml`, `${origin}/sitemap_index.xml`);
   }
@@ -890,13 +897,21 @@ async function discoverSitemapUrls(effectiveUrl: string, maxUrls: number): Promi
   const discovered = new Set<string>();
   const visitedSitemaps = new Set<string>();
 
-  for (const sitemapUrl of candidateSitemaps.slice(0, 2)) {
-    if (discovered.size >= maxUrls) break;
-    if (visitedSitemaps.has(sitemapUrl)) continue;
-    visitedSitemaps.add(sitemapUrl);
+  const fetchedSitemaps = await Promise.all(
+    candidateSitemaps.slice(0, 2).map(async (sitemapUrl) => {
+      if (visitedSitemaps.has(sitemapUrl)) return null;
+      visitedSitemaps.add(sitemapUrl);
+      if (prefetchedSitemaps.has(sitemapUrl)) {
+        return prefetchedSitemaps.get(sitemapUrl) ?? null;
+      }
+      const xml = await fetchTextSafe(sitemapUrl);
+      return xml && /<(?:urlset|sitemapindex)\b/i.test(xml) ? xml : null;
+    }),
+  );
 
-    const xml = await fetchTextSafe(sitemapUrl);
-    if (!xml || !/<(?:urlset|sitemapindex)\b/i.test(xml)) continue;
+  for (const xml of fetchedSitemaps) {
+    if (discovered.size >= maxUrls) break;
+    if (!xml) continue;
 
     const { nestedSitemaps, pageUrls } = extractSitemapEntries(xml, origin, maxUrls - discovered.size);
     for (const u of pageUrls) {
@@ -1036,7 +1051,7 @@ async function checkExternalLink(
       error_detail: errorDetail,
     };
   } catch (err) {
-    const elapsed = Date.now() - start;
+    const elapsed = Math.max(1, Math.round(performance.now() - start));
     const errMsg =
       (err as Error).name === 'TimeoutError'
         ? `Tiempo agotado (> ${LINK_TIMEOUT_MS / 1000}s)`
@@ -1069,8 +1084,9 @@ async function runFullSiteAudit(
   discoverySources: string[];
   scanMode: ScanMode;
   pagesCrawled: number;
+  auditDurationMs: number;
 }> {
-  const auditStartedAt = Date.now();
+  const auditStartedAt = performance.now();
   const timeline: ScanProgressPoint[] = [];
   const recentLinks: NonNullable<ScanProgress['recent_links']> = [];
   let latencySum = 0;
@@ -1210,6 +1226,7 @@ async function runFullSiteAudit(
       discoverySources: ['HTML'],
       scanMode,
       pagesCrawled: 1,
+      auditDurationMs: Math.max(45, Math.round(performance.now() - auditStartedAt)),
     };
   }
 
@@ -1282,6 +1299,8 @@ async function runFullSiteAudit(
   if (preClassification.fatal) {
     throw new ScanAuditError(preClassification.fatal);
   }
+
+  const sslInfoPromise = inspectTlsCertificate(effectiveUrl);
 
   const existingSet = new Set(allUnique.map((item) => item.url));
   const safeMax =
@@ -1414,7 +1433,7 @@ async function runFullSiteAudit(
         verifyOneLink,
       )
       : runWithConcurrency(extracted, CONCURRENCY_LIMIT, verifyOneLink),
-    inspectTlsCertificate(effectiveUrl),
+    sslInfoPromise,
   ]);
 
   emitProgress(
@@ -1438,6 +1457,7 @@ async function runFullSiteAudit(
     discoverySources,
     scanMode,
     pagesCrawled: 1 + subpagesCrawled,
+    auditDurationMs: Math.max(45, Math.round(performance.now() - auditStartedAt)),
   };
 }
 
@@ -1707,18 +1727,25 @@ async function runMonitorFullAudit(
       maxLinksApplied,
       sslInfo,
       securityHeaders,
+      discoverySources,
+      scanMode: appliedScanMode,
+      pagesCrawled,
+      auditDurationMs,
     } = await runFullSiteAudit(
       validation.normalizedUrl,
       Boolean(validation.isDemoSite),
       DEFAULT_MAX_LINKS_PER_SCAN,
       'deep',
     );
-    const durationMs = Math.max(45, Date.now() - startMs);
+    const durationMs = auditDurationMs;
     const metrics = {
       ...calculateHealthMetrics(links, sslInfo, securityHeaders, durationMs),
       detected_links: totalDetected,
       max_links_applied: maxLinksApplied,
       links_truncated: truncated,
+      discovery_sources: discoverySources,
+      scan_mode: appliedScanMode,
+      pages_crawled: pagesCrawled,
     };
     const completedAt = new Date().toISOString();
 
@@ -2014,6 +2041,7 @@ async function executeScanJob(
       discoverySources,
       scanMode,
       pagesCrawled,
+      auditDurationMs,
     } = await runFullSiteAudit(
       job.targetUrl,
       job.isDemoSite,
@@ -2024,7 +2052,7 @@ async function executeScanJob(
       },
     );
 
-    const durationMs = Math.max(45, Date.now() - startMs);
+    const durationMs = auditDurationMs;
     const metrics = {
       ...calculateHealthMetrics(links, sslInfo, securityHeaders, durationMs),
       detected_links: totalDetected,
