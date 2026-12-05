@@ -99,6 +99,10 @@ import {
   initRedisBridge,
   isRedisBridgeReady,
 } from './lib/redis-bridge.ts';
+import {
+  extractImageUrlsFromJsBundles,
+  renderSpaHtml,
+} from './lib/spa-renderer.ts';
 import type {
   AlertRuleStatus,
   BundleFileMeta,
@@ -1306,11 +1310,42 @@ async function runFullSiteAudit(
   const safeMax =
     Number.isFinite(maxLinks) && maxLinks > 0 ? Math.floor(maxLinks) : DEFAULT_MAX_LINKS_PER_SCAN;
 
-  // Sitemap discovery: always enabled in deep mode, or automatic fallback for JS/SPA sites with < 5 static <a> links
+  // SPA DOM rendering & Sitemap discovery:
+  // If static HTML has < 5 <a> links, render with headless Chromium (when available) or extract JS-bundle images
   let sitemapCount = 0;
-  if (html.length > 0 && (isDeepMode || extractedStats.staticAnchorCount < 5)) {
+  let spaRendered = false;
+  let jsBundleImagesCount = 0;
+  const needsSpaDiscovery = html.length > 0 && extractedStats.staticAnchorCount < 5;
+
+  if (html.length > 0 && (isDeepMode || needsSpaDiscovery)) {
     const sitemapLimit = isDeepMode ? Math.min(safeMax, 350) : Math.min(safeMax, 200);
-    const sitemapCandidates = await discoverSitemapUrls(effectiveUrl, sitemapLimit);
+    const [sitemapCandidates, renderedSpaHtml] = await Promise.all([
+      discoverSitemapUrls(effectiveUrl, sitemapLimit),
+      needsSpaDiscovery ? renderSpaHtml(effectiveUrl) : Promise.resolve(null),
+    ]);
+
+    if (renderedSpaHtml) {
+      const spaStats = extractLinksWithStats(renderedSpaHtml, effectiveUrl, safeMax, isDeepMode);
+      let addedFromSpa = 0;
+      for (const item of spaStats.allUnique) {
+        if (existingSet.has(item.url)) continue;
+        existingSet.add(item.url);
+        allUnique.push(item);
+        addedFromSpa += 1;
+      }
+      if (addedFromSpa > 0 || spaStats.staticAnchorCount > extractedStats.staticAnchorCount) {
+        spaRendered = true;
+      }
+    } else if (needsSpaDiscovery) {
+      const jsImages = await extractImageUrlsFromJsBundles(html, effectiveUrl);
+      for (const imgItem of jsImages) {
+        if (existingSet.has(imgItem.url)) continue;
+        existingSet.add(imgItem.url);
+        allUnique.push(imgItem);
+        jsBundleImagesCount += 1;
+      }
+    }
+
     for (const smUrl of sitemapCandidates) {
       if (existingSet.has(smUrl)) continue;
       existingSet.add(smUrl);
@@ -1373,7 +1408,8 @@ async function runFullSiteAudit(
   const truncated = totalDetected > extracted.length;
 
   const discoverySources: string[] = ['HTML'];
-  if (extractedStats.assetCount > 0) discoverySources.push('JS/CSS');
+  if (spaRendered) discoverySources.push('DOM JS (SPA)');
+  if (extractedStats.assetCount > 0 || jsBundleImagesCount > 0) discoverySources.push('JS/CSS');
   if (extractedStats.embeddedJsonCount > 0) discoverySources.push('JSON embebido');
   if (sitemapCount > 0) discoverySources.push('sitemap.xml');
   if (subpagesCrawled > 0) discoverySources.push(`Subpáginas (${subpagesCrawled})`);
